@@ -29,12 +29,6 @@ final class CanvasModel {
     @ObservationIgnored private var undoStack = UndoStack()
     @ObservationIgnored private let strokeEraser: StrokeEraser
     @ObservationIgnored private var viewSize = CGSize.zero
-    @ObservationIgnored private let updates: AsyncStream<Update>.Continuation
-
-    private enum Update: Sendable {
-        case page(PageDocument, PageChange)
-        case transform(PageTransform)
-    }
 
     init() throws {
         let shaper = StrokeShaper()
@@ -46,25 +40,10 @@ final class CanvasModel {
         input = InputCoordinator(mailbox: mailbox, counters: counters)
         strokeEraser = StrokeEraser(shaper: shaper)
 
-        // One consumer keeps page updates in order.
-        let (stream, continuation) = AsyncStream.makeStream(of: Update.self)
-        updates = continuation
-        let renderer = renderer
-        Task {
-            for await update in stream {
-                switch update {
-                case .page(let page, let change): await renderer.setPage(page, change: change)
-                case .transform(let transform): await renderer.setTransform(transform)
-                }
-                renderer.requestFrame()
-            }
-        }
         input.tool = tool
         input.delegate = self
-        updates.yield(.page(page, .reload))
+        renderer.enqueuePage(page, change: .reload)
     }
-
-    deinit { updates.finish() }
 
     // MARK: Tools
 
@@ -93,7 +72,7 @@ final class CanvasModel {
     func togglePaper() {
         paper = paper == .dark ? .white : .dark
         page = PageDocument(id: page.id, size: page.size, paper: paper, strokes: page.strokes)
-        updates.yield(.page(page, .reload))
+        renderer.enqueuePage(page, change: .reload)
         // Keep the default pen visible on the new paper.
         let light = InkColor(red: 1, green: 1, blue: 1)
         if paper == .dark, ink.color == .black { recolor(light) }
@@ -116,14 +95,13 @@ final class CanvasModel {
             x: (size.width - page.size.width * scale) / 2,
             y: (size.height - page.size.height * scale) / 2))
         input.transform = transform
-        updates.yield(.transform(transform))
+        renderer.enqueueTransform(transform)
     }
 
     private func apply(_ edit: PageEdit) {
         page = page.applying(edit)
         index.apply(edit)
-        updates.yield(.page(page, .edited(edit)))
-        metalView?.setNeedsInkFrame()
+        renderer.enqueuePage(page, change: .edited(edit))
     }
 
     private func perform(_ edit: PageEdit) {
@@ -172,6 +150,7 @@ extension CanvasModel: InkInputDelegate {
 
     func inkInput(didErase path: [CGPoint], phase: InputPhase) {
         guard case .eraser(let settings) = tool else { return }
+        if palette != nil { palette = nil }
         if phase == .began { undoStack.beginGroup() }
         if !path.isEmpty {
             perform(strokeEraser.erase(page, index: index, along: path, settings: settings))

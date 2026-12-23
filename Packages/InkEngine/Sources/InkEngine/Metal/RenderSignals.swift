@@ -20,9 +20,9 @@ final class RenderSignals: Sendable {
 
     /// True when the caller must enqueue the frame.
     func requestFrame() -> Bool {
-        state.withLock {
-            defer { $0.framePending = true }
-            return !$0.framePending
+        state.withLock { state in
+            defer { state.framePending = true }
+            return !state.framePending
         }
     }
 
@@ -30,9 +30,9 @@ final class RenderSignals: Sendable {
     var isFramePending: Bool { state.withLock { $0.framePending } }
 
     func requestTiles() -> Bool {
-        state.withLock {
-            defer { $0.tilesPending = true }
-            return !$0.tilesPending
+        state.withLock { state in
+            defer { state.tilesPending = true }
+            return !state.tilesPending
         }
     }
 
@@ -48,10 +48,10 @@ final class RenderSignals: Sendable {
 
     /// True when a frame was skipped while this slot was busy.
     func release(_ slot: Int) -> Bool {
-        state.withLock {
-            $0.freeSlots.append(slot)
-            defer { $0.stalled = false }
-            return $0.stalled
+        state.withLock { state in
+            state.freeSlots.append(slot)
+            defer { state.stalled = false }
+            return state.stalled
         }
     }
 
@@ -61,10 +61,10 @@ final class RenderSignals: Sendable {
 
     /// True when tile work was waiting for this frame.
     func complete(frame: UInt64) -> Bool {
-        state.withLock {
-            $0.completedFrame = max($0.completedFrame, frame)
-            defer { $0.starved = false }
-            return $0.starved
+        state.withLock { state in
+            state.completedFrame = max(state.completedFrame, frame)
+            defer { state.starved = false }
+            return state.starved
         }
     }
 }
