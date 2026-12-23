@@ -26,18 +26,102 @@ public struct LiveStroke: Equatable, Sendable {
     }
 }
 
-/// Receives finished pencil input on the main actor.
+/// Everything a finger or pencil can ask of the canvas. Points are in page space.
 @MainActor
 public protocol InkInputDelegate: AnyObject {
+    /// The live stroke changed. It is already in the mailbox; schedule a frame.
     func inkInput(didUpdate stroke: LiveStroke)
     func inkInput(didFinish stroke: Stroke)
     func inkInputDidCancel(_ id: StrokeID)
+    /// A late force or angle correction for a stroke that already finished.
+    func inkInput(didRevise stroke: Stroke)
+    /// New eraser positions since the last call. The drag ends with `.ended` or `.cancelled`.
+    func inkInput(didErase path: [CGPoint], phase: InputPhase)
+    /// Nil when the pencil leaves hover range.
+    func inkInput(didHover preview: HoverPreview?)
+    func inkInput(didRequest command: InkCommand)
 }
 
-/// Owns Metal. Implementations are actors, so encoding never blocks touch handling.
+public enum InputPhase: Sendable { case began, moved, ended, cancelled }
+
+public enum InkCommand: Equatable, Sendable {
+    case undo
+    case redo
+    case toggleEraser
+    /// Squeeze. The point is in view space, nil when the pencil was out of hover range.
+    case showPalette(at: CGPoint?)
+    case togglePerformanceHUD
+}
+
+public struct HoverPreview: Equatable, Sendable {
+    public let location: CGPoint
+    public let altitude: Float
+    public let azimuth: Float
+    public let rollAngle: Float
+
+    public init(location: CGPoint, altitude: Float, azimuth: Float, rollAngle: Float) {
+        self.location = location
+        self.altitude = altitude
+        self.azimuth = azimuth
+        self.rollAngle = rollAngle
+    }
+}
+
+public enum ActiveTool: Equatable, Sendable {
+    case ink(InkStyle)
+    case eraser(EraserSettings)
+}
+
+public struct EraserSettings: Equatable, Sendable {
+    public enum Mode: Sendable {
+        /// Cuts exactly where the eraser passes.
+        case precision
+        /// Cuts like precision, and drops leftover crumbs shorter than the eraser.
+        case standard
+        /// Removes every stroke it touches.
+        case stroke
+    }
+
+    public let mode: Mode
+    /// Page points.
+    public let radius: CGFloat
+    public let highlighterOnly: Bool
+    /// Return to the previous tool after one erase.
+    public let autoDeselect: Bool
+
+    public init(mode: Mode = .standard, radius: CGFloat = 8,
+                highlighterOnly: Bool = false, autoDeselect: Bool = false) {
+        self.mode = mode
+        self.radius = radius
+        self.highlighterOnly = highlighterOnly
+        self.autoDeselect = autoDeselect
+    }
+}
+
+/// Turns samples into drawable nodes. The renderer and the eraser share it,
+/// so what you see is exactly what gets erased.
+public protocol StrokeShaping: Sendable {
+    /// Nodes are ordered along the stroke and close enough to join with straight capsules.
+    /// While drawing, appending points may only change nodes whose `source` lies in
+    /// the last three points, so settled ink never wobbles.
+    func nodes(for points: [StrokePoint], style: InkStyle) -> [InkNode]
+}
+
+/// Computes what one eraser movement does to a page.
+public protocol StrokeErasing: Sendable {
+    /// Returns an empty edit when nothing was hit. Split pieces get new IDs.
+    func erase(_ page: PageDocument, along path: [CGPoint],
+               settings: EraserSettings) -> PageEdit
+}
+
+public enum PageChange: Sendable {
+    case reload
+    case edited(PageEdit)
+}
+
+/// Owns every Metal object. Metal types are not Sendable, so none may leave the actor.
 public protocol InkRendering: Actor {
-    func setPage(_ page: PageDocument)
-    func setLiveStroke(_ stroke: LiveStroke?)
+    func setPage(_ page: PageDocument, change: PageChange)
     func setTransform(_ transform: PageTransform)
 }
 

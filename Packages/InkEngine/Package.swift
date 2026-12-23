@@ -8,6 +8,7 @@ let package = Package(
     dependencies: [
         .package(path: "../CoreContracts"),
     ],
-    targets: [.target(name: "InkEngine", dependencies: ["CoreContracts"])],
+    targets: [.target(name: "InkEngine", dependencies: ["CoreContracts"],
+                      resources: [.process("Metal/Shaders")])],
     swiftLanguageModes: [.v6]
 )

@@ -27,14 +27,32 @@ final class CoreContractsTests: XCTestCase {
         XCTAssertNil(stroke([]).bounds)
     }
 
-    func testEditReplacesStrokeWithPieces() {
+    func testEditKeepsOrderAndReverses() {
         let a = stroke([(0, 0)]), b = stroke([(1, 1)])
         let left = stroke([(0, 0)]), right = stroke([(2, 2)])
         let page = PageDocument(size: CGSize(width: 100, height: 100), strokes: [a, b])
-        let edited = page.applying(PageEdit(removed: [a.id], added: [left, right]))
-        XCTAssertEqual(edited.strokes.map(\.id), [b.id, left.id, right.id])
-        XCTAssertEqual(edited.id, page.id)
-        XCTAssertEqual(page.strokes.count, 2)
+        let split = PageEdit(removals: [.init(index: 0, stroke: a)],
+                             insertions: [.init(index: 0, stroke: left), .init(index: 1, stroke: right)])
+        let edited = page.applying(split)
+        XCTAssertEqual(edited.strokes.map(\.id), [left.id, right.id, b.id])
+        XCTAssertEqual(edited.applying(split.inverse), page)
+        XCTAssertEqual(page.applying(page.appending(left)).strokes.last, left)
+    }
+
+    func testMailboxKeepsNewestAndNeverLosesANewStroke() {
+        func live(_ id: StrokeID, _ generation: UInt64) -> LiveStroke {
+            LiveStroke(id: id, style: InkStyle(tool: .ballPen, color: .black, width: 1),
+                       committed: [], pendingEstimates: [], predicted: [], generation: generation)
+        }
+        let box = LiveInkMailbox(), first = StrokeID(), second = StrokeID()
+        box.post(live(first, 5))
+        box.post(live(first, 4))
+        XCTAssertEqual(box.latest()?.generation, 5)
+        box.post(live(second, 1))
+        box.clear(first)
+        XCTAssertEqual(box.latest()?.id, second)
+        box.clear(second)
+        XCTAssertNil(box.latest())
     }
 
     func testPersistedValuesAreFrozen() {

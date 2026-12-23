@@ -1,9 +1,9 @@
 # Progress
 
-Status: Slice 0 is green. Waiting for the install test on the iPad.
+Status: Slice 1 in progress. Slice 0 runs on the iPad (installed with iloader over USB, 2026-12-23).
 Latest green build: https://github.com/robert4267/inkwell/actions/runs/51393065993
 
-- [ ] Slice 0: setup, contracts, CI, empty app
+- [x] Slice 0: setup, contracts, CI, empty app
 - [ ] Slice 1: ink engine
 - [ ] Slice 2: zoom, templates, zoom window
 - [ ] Slice 3: editor and rich tools
