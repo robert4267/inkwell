@@ -183,7 +183,7 @@ public actor InkRenderer: InkRendering {
         let strokes = collectStrokes(plan, view: view)
         guard gpu.encodeFrame(plan, strokes: strokes, view: view, paper: paper, into: drawable.texture,
                               arena: gpu.arenas[slot], commands: commands) else { return false }
-        commands.addCompletedHandler { [signals, meter, counters] done in
+        commands.addCompletedHandler { @Sendable [signals, meter, counters] done in
             meter.record(at: CACurrentMediaTime(),
                          gpuMilliseconds: max(0, done.gpuEndTime - done.gpuStartTime) * 1000,
                          into: counters)
@@ -296,7 +296,7 @@ public actor InkRenderer: InkRendering {
         guard let commands = gpu.tileQueue.makeCommandBuffer(),
               gpu.encodeTile(work, paper: paper, into: texture, commands: commands) else { return false }
         let ticket = gpu.store.begin(work, texture: texture)
-        commands.addCompletedHandler { done in
+        commands.addCompletedHandler { @Sendable done in
             let succeeded = done.error == nil
             self.queue.async {
                 self.assumeIsolated { $0.finishTile(ticket, succeeded: succeeded) }
@@ -356,7 +356,7 @@ public actor InkRenderer: InkRendering {
         publishMemory()
 
         let (results, finish) = AsyncStream.makeStream(of: Result<Void, any Error>.self)
-        commands.addCompletedHandler { [signals] finished in
+        commands.addCompletedHandler { @Sendable [signals] finished in
             if signals.complete(frame: frame) { self.requestTiles() }
             finish.yield(finished.error.map { .failure($0) } ?? .success(()))
             finish.finish()

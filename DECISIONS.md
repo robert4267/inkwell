@@ -11,3 +11,6 @@
 - No Metal type is Sendable in the iOS 18.5 SDK, and CAMetalLayer's conformance is marked unavailable. Every Metal object lives inside the render actor.
 - The CI simulator GPU is apple2 only: framebuffer fetch fails to compile there. The renderer avoids it so tests run the same path as the iPad.
 - Overlaps within a stroke use max-blended coverage in an atlas instead of a stencil buffer. A stencil decides per whole pixel and would lose antialiasing.
+- Closures passed to Metal completion handlers must be marked `@Sendable`. Metal's headers do not say so, so Swift 6 ties the closure to the actor and traps when Metal calls it on its own thread. It compiles without a warning.
+- `defer` inside a closure that uses `$0` does not compile. Name the parameter.
+- A test run that dies before starting is an app launch crash. The stack is in the `test-results` artifact as a compressed crash report.
