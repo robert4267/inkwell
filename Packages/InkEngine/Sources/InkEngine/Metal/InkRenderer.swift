@@ -18,7 +18,8 @@ public actor InkRenderer: InkRendering {
     private static let tileSlice = Duration.milliseconds(3)
     private static let toleratedFailures = 3
 
-    private let queue = DispatchSerialQueue(label: "app.inkwell.render", qos: .userInteractive)
+    private let queue = DispatchSerialQueue(label: "app.inkwell.render", qos: .userInteractive,
+                                            autoreleaseFrequency: .workItem)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let gpu: InkGPU
@@ -78,9 +79,10 @@ public actor InkRenderer: InkRendering {
         self.scale = max(scale, 0.5)
         tileFailures = 0
         if let layer, pixelWidth > 0, pixelHeight > 0 {
-            InkRenderer.withoutAnimation {
-                layer.drawableSize = CGSize(width: pixelWidth, height: pixelHeight)
-            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.drawableSize = CGSize(width: pixelWidth, height: pixelHeight)
+            CATransaction.commit()
         }
         requestFrame()
         requestTiles()
@@ -119,25 +121,19 @@ public actor InkRenderer: InkRendering {
     }
 
     private func adopt(_ layer: CAMetalLayer) {
-        InkRenderer.withoutAnimation {
-            layer.device = gpu.device
-            layer.pixelFormat = .bgra8Unorm
-            layer.framebufferOnly = true
-            layer.maximumDrawableCount = 2
-            layer.presentsWithTransaction = false
-            if pixelWidth > 0, pixelHeight > 0 {
-                layer.drawableSize = CGSize(width: pixelWidth, height: pixelHeight)
-            }
-        }
-        self.layer = layer
-        requestFrame()
-    }
-
-    private static func withoutAnimation(_ change: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        change()
+        layer.device = gpu.device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = true
+        layer.maximumDrawableCount = 2
+        layer.presentsWithTransaction = false
+        if pixelWidth > 0, pixelHeight > 0 {
+            layer.drawableSize = CGSize(width: pixelWidth, height: pixelHeight)
+        }
         CATransaction.commit()
+        self.layer = layer
+        requestFrame()
     }
 
     private func setActive(_ active: Bool) {
@@ -167,7 +163,7 @@ public actor InkRenderer: InkRendering {
         signals.beginFrame()
         guard isActive, let layer, pixelWidth > 0, pixelHeight > 0,
               let slot = signals.acquireSlot() else { return }
-        let presented = autoreleasepool { present(on: layer, slot: slot) }
+        let presented = present(on: layer, slot: slot)
         if presented {
             requestTiles()
             scheduleIdleCheck()
@@ -297,19 +293,17 @@ public actor InkRenderer: InkRendering {
     }
 
     private func startTile(_ work: TileWork, texture: any MTLTexture) -> Bool {
-        autoreleasepool {
-            guard let commands = gpu.tileQueue.makeCommandBuffer(),
-                  gpu.encodeTile(work, paper: paper, into: texture, commands: commands) else { return false }
-            let ticket = gpu.store.begin(work, texture: texture)
-            commands.addCompletedHandler { done in
-                let succeeded = done.error == nil
-                self.queue.async {
-                    self.assumeIsolated { $0.finishTile(ticket, succeeded: succeeded) }
-                }
+        guard let commands = gpu.tileQueue.makeCommandBuffer(),
+              gpu.encodeTile(work, paper: paper, into: texture, commands: commands) else { return false }
+        let ticket = gpu.store.begin(work, texture: texture)
+        commands.addCompletedHandler { done in
+            let succeeded = done.error == nil
+            self.queue.async {
+                self.assumeIsolated { $0.finishTile(ticket, succeeded: succeeded) }
             }
-            commands.commit()
-            return true
         }
+        commands.commit()
+        return true
     }
 
     private func finishTile(_ ticket: Int, succeeded: Bool) {
@@ -361,17 +355,14 @@ public actor InkRenderer: InkRendering {
         submittedFrame = frame
         publishMemory()
 
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-            commands.addCompletedHandler { [signals] finished in
-                if signals.complete(frame: frame) { self.requestTiles() }
-                if let error = finished.error {
-                    done.resume(throwing: error)
-                } else {
-                    done.resume()
-                }
-            }
-            commands.commit()
+        let (results, finish) = AsyncStream.makeStream(of: Result<Void, any Error>.self)
+        commands.addCompletedHandler { [signals] finished in
+            if signals.complete(frame: frame) { self.requestTiles() }
+            finish.yield(finished.error.map { .failure($0) } ?? .success(()))
+            finish.finish()
         }
+        commands.commit()
+        for await result in results { try result.get() }
 
         var pixels: [UInt8] = []
         pixels.reserveCapacity(width * height * 4)
