@@ -36,8 +36,11 @@ jobs:
           done
           xcrun simctl list; exit 1
       - name: Unit and Metal snapshot tests
+        env:
+          TEST_RUNNER_INKWELL_PREVIEWS: /tmp/previews
         run: |
           set -o pipefail
+          mkdir -p /tmp/previews
           xcodebuild test -project Inkwell.xcodeproj -scheme Inkwell \
             -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=18.6' \
             -derivedDataPath DerivedData -resultBundlePath Tests.xcresult \
@@ -45,6 +48,16 @@ jobs:
       - name: No compiler warnings in our code
         run: |
           if grep -E '(Packages|App)/.*warning:' test.log; then exit 1; fi
+      - name: Screenshot of the running app
+        run: |
+          xcrun simctl launch booted app.inkwell.personal
+          sleep 6
+          xcrun simctl io booted screenshot /tmp/previews/app.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: previews
+          path: /tmp/previews
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
