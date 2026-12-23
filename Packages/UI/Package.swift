@@ -1,0 +1,14 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "UI",
+    platforms: [.iOS(.v18)],
+    products: [.library(name: "UI", targets: ["UI"])],
+    dependencies: [
+        .package(path: "../CoreContracts"),
+        .package(path: "../InkEngine"),
+    ],
+    targets: [.target(name: "UI", dependencies: ["CoreContracts", "InkEngine"])],
+    swiftLanguageModes: [.v6]
+)

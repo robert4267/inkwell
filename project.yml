@@ -1,0 +1,72 @@
+name: Inkwell
+options:
+  bundleIdPrefix: app.inkwell
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "2"
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  CoreContracts: { path: Packages/CoreContracts }
+  InkEngine: { path: Packages/InkEngine }
+  DocumentStore: { path: Packages/DocumentStore }
+  PDFEngine: { path: Packages/PDFEngine }
+  SearchEngine: { path: Packages/SearchEngine }
+  AudioEngine: { path: Packages/AudioEngine }
+  UI: { path: Packages/UI }
+targets:
+  Inkwell:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: CoreContracts
+      - package: InkEngine
+      - package: DocumentStore
+      - package: PDFEngine
+      - package: SearchEngine
+      - package: AudioEngine
+      - package: UI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.inkwell.personal
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Inkwell
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+  InkwellTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Packages/InkEngineTests]
+    dependencies:
+      - target: Inkwell
+      - package: CoreContracts
+      - package: InkEngine
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Inkwell:
+    build:
+      targets:
+        Inkwell: all
+        InkwellTests: [test]
+    test:
+      targets: [InkwellTests]

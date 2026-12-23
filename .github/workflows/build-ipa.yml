@@ -1,0 +1,75 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: test-${{ runner.os }}-${{ hashFiles('project.yml', 'Packages/**', 'App/**') }}
+          restore-keys: test-${{ runner.os }}-
+      - run: brew install xcodegen && xcodegen generate
+      - name: Unit and Metal snapshot tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project Inkwell.xcodeproj -scheme Inkwell \
+            -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=18.6' \
+            -derivedDataPath DerivedData -resultBundlePath Tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO | tee test.log
+      - name: No compiler warnings in our code
+        run: |
+          if grep -E '(Packages|App)/.*warning:' test.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: Tests.xcresult
+          retention-days: 7
+
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: ipa-${{ runner.os }}-${{ hashFiles('project.yml', 'Packages/**', 'App/**') }}
+          restore-keys: ipa-${{ runner.os }}-
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build for iPad
+        run: |
+          xcodebuild build -project Inkwell.xcodeproj -scheme Inkwell \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }}
+      - name: Package
+        run: |
+          mkdir -p Payload
+          cp -R DerivedData/Build/Products/Release-iphoneos/Inkwell.app Payload/
+          test -x Payload/Inkwell.app/Inkwell
+          zip -qry Inkwell-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inkwell-unsigned
+          path: Inkwell-unsigned.ipa
+          if-no-files-found: error
