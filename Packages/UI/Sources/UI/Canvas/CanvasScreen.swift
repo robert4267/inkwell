@@ -44,19 +44,28 @@ private struct HoverRing: View {
 }
 
 enum Palette {
-    static let tools: [(tool: InkTool, name: String, symbol: String, width: Float)] = [
-        (.fountainPen, "Fountain pen", "paintbrush.pointed", 1.6),
-        (.ballPen, "Ball pen", "pencil.tip", 1.2),
-        (.brushPen, "Brush pen", "paintbrush", 4),
-        (.pencil, "Pencil", "pencil", 1.6),
-        (.highlighter, "Highlighter", "highlighter", 14),
+    struct Tool {
+        let tool: InkTool
+        let name: String
+        let symbol: String
+        let width: Float
+    }
+
+    static let white = InkColor(red: 1, green: 1, blue: 1)
+    static let yellow = InkColor(red: 1.0, green: 0.86, blue: 0.20)
+    static let tools = [
+        Tool(tool: .fountainPen, name: "Fountain pen", symbol: "paintbrush.pointed", width: 1.6),
+        Tool(tool: .ballPen, name: "Ball pen", symbol: "pencil.tip", width: 1.2),
+        Tool(tool: .brushPen, name: "Brush pen", symbol: "paintbrush", width: 4),
+        Tool(tool: .pencil, name: "Pencil", symbol: "pencil", width: 1.6),
+        Tool(tool: .highlighter, name: "Highlighter", symbol: "highlighter", width: 14),
     ]
     static let colors: [(name: String, color: InkColor)] = [
         ("Black", .black),
-        ("White", InkColor(red: 1, green: 1, blue: 1)),
+        ("White", white),
         ("Blue", InkColor(red: 0.10, green: 0.33, blue: 0.85)),
         ("Red", InkColor(red: 0.85, green: 0.16, blue: 0.16)),
-        ("Yellow", InkColor(red: 1.0, green: 0.86, blue: 0.20)),
+        ("Yellow", yellow),
     ]
 }
 
@@ -75,7 +84,7 @@ private struct TestToolbar: View {
                 ForEach(Palette.tools, id: \.tool) { item in
                     button(item.name, item.symbol,
                            selected: !model.isErasing && model.ink.tool == item.tool) {
-                        model.select(model.ink.with(tool: item.tool, width: item.width))
+                        model.select(item)
                     }
                 }
                 eraserMenu
@@ -188,7 +197,7 @@ private struct RadialPalette: View {
             ForEach(Palette.tools.indices, id: \.self) { i in
                 let item = Palette.tools[i]
                 Button {
-                    model.select(model.ink.with(tool: item.tool, width: item.width))
+                    model.select(item)
                     model.palette = nil
                 } label: {
                     Image(systemName: item.symbol).font(.title2).frame(width: 48, height: 48)

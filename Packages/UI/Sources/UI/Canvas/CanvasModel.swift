@@ -28,6 +28,10 @@ final class CanvasModel {
     @ObservationIgnored private var index = FlatStrokeIndex(strokes: [])
     @ObservationIgnored private var undoStack = UndoStack()
     @ObservationIgnored private let strokeEraser: StrokeEraser
+    /// The last colour and thickness of each tool that is not in hand.
+    @ObservationIgnored private var saved: [InkTool: InkStyle] = [
+        .highlighter: InkStyle(tool: .highlighter, color: Palette.yellow, width: 14),
+    ]
     @ObservationIgnored private var viewSize = CGSize.zero
 
     init() throws {
@@ -57,6 +61,11 @@ final class CanvasModel {
         setTool(.ink(style))
     }
 
+    func select(_ item: Palette.Tool) {
+        saved[ink.tool] = ink
+        select(saved[item.tool] ?? InkStyle(tool: item.tool, color: paper.defaultInk, width: item.width))
+    }
+
     func select(_ settings: EraserSettings) {
         eraser = settings
         setTool(.eraser(settings))
@@ -70,17 +79,15 @@ final class CanvasModel {
     }
 
     func togglePaper() {
+        let old = paper.defaultInk
         paper = paper == .dark ? .white : .dark
         page = PageDocument(id: page.id, size: page.size, paper: paper, strokes: page.strokes)
         renderer.enqueuePage(page, change: .reload)
-        // Keep the default pen visible on the new paper.
-        let light = InkColor(red: 1, green: 1, blue: 1)
-        if paper == .dark, ink.color == .black { recolor(light) }
-        if paper != .dark, ink.color == light { recolor(.black) }
-    }
-
-    private func recolor(_ color: InkColor) {
-        ink = ink.with(color: color)
+        // Keep default-coloured pens visible on the new paper.
+        let new = paper.defaultInk
+        saved = saved.mapValues { $0.color == old ? $0.with(color: new) : $0 }
+        guard ink.color == old else { return }
+        ink = ink.with(color: new)
         if !isErasing { setTool(.ink(ink)) }
     }
 
@@ -179,11 +186,15 @@ extension CanvasModel: InkInputDelegate {
 
 extension InkStyle {
     /// Copies with a few settings changed.
-    func with(tool: InkTool? = nil, color: InkColor? = nil, width: Float? = nil) -> InkStyle {
-        InkStyle(tool: tool ?? self.tool, color: color ?? self.color, width: width ?? self.width,
+    func with(color: InkColor? = nil, width: Float? = nil) -> InkStyle {
+        InkStyle(tool: tool, color: color ?? self.color, width: width ?? self.width,
                  pattern: pattern, tipSharpness: tipSharpness,
                  pressureSensitivity: pressureSensitivity, tipFlatness: tipFlatness,
                  stabilization: stabilization, reactsToRoll: reactsToRoll,
                  adjustsWidthBySpeed: adjustsWidthBySpeed)
     }
+}
+
+extension PaperColor {
+    var defaultInk: InkColor { self == .dark ? Palette.white : .black }
 }
