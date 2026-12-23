@@ -14,3 +14,5 @@
 - Closures passed to Metal completion handlers must be marked `@Sendable`. Metal's headers do not say so, so Swift 6 ties the closure to the actor and traps when Metal calls it on its own thread. It compiles without a warning.
 - `defer` inside a closure that uses `$0` does not compile. Name the parameter.
 - A test run that dies before starting is an app launch crash. The stack is in the `test-results` artifact as a compressed crash report.
+- Every build uploads `previews`: sample pages drawn with the real pens, and a screenshot of the running app. Look at them before asking for an install.
+- A fresh runner can report no simulators for a while. The workflow boots one with retries before testing.
