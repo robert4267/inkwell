@@ -12,7 +12,9 @@ SideStore support for iPadOS 27.3.1 is not confirmed yet. Slice 0 is the test of
 4. On the iPad, open Settings > General > VPN & Device Management and trust your Apple ID.
 5. Turn on Settings > Privacy & Security > Developer Mode, then restart.
 6. Install LocalDevVPN from the App Store and switch it on.
-7. Open SideStore, sign in with the same Apple ID and refresh SideStore once.
+7. Open SideStore, sign in with the same Apple ID, go to My Apps and tap the "7 DAYS" counter to finish the setup.
+
+Official guide, if anything looks different: https://docs.sidestore.io/docs/installation/install
 
 ## Installing a build
 1. Open the GitHub Actions run link in Safari, signed in to GitHub.
