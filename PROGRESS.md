@@ -1,7 +1,7 @@
 # Progress
 
-Status: Slice 0, waiting for the first green build.
-Latest green build: none yet.
+Status: Slice 0 is green. Waiting for the install test on the iPad.
+Latest green build: https://github.com/robert4267/inkwell/actions/runs/51393065993
 
 - [ ] Slice 0: setup, contracts, CI, empty app
 - [ ] Slice 1: ink engine
