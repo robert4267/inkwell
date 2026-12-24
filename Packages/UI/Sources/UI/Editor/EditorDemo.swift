@@ -30,7 +30,7 @@ enum EditorDemo {
             model.ruler = .level(at: CGPoint(x: 300, y: 330), zoom: 1)
         case "typing":
             model.send(.select(.text))
-            model.insert(PageItem(frame: CGRect(x: 60, y: 400, width: 260, height: 60),
+            model.insert(PageItem(frame: CGRect(x: 60, y: 400, width: 260, height: 130),
                                   content: .text(TextBox(text: """
                                       Typed right on the page
                                       \u{2022} a point that is long enough to go on in a second line
@@ -41,15 +41,11 @@ enum EditorDemo {
                                                             isUnderlined: true, color: ToolState.inkColors[1])]))),
                          editsText: true)
         case "menu":
-            // The menu closes when the page moves, as it does during launch. The page number fades after each turn.
-            model.addPage()
+            // The menu closes when the page moves, as it does during launch.
             Task {
-                try? await Task.sleep(for: .seconds(1))
-                for turn in 0..<12 {
-                    model.goToPage(turn % 2)
-                    try? await Task.sleep(for: .milliseconds(700))
-                    model.pageMenu = CGPoint(x: 250, y: 420)
+                for _ in 0..<40 {
                     try? await Task.sleep(for: .milliseconds(500))
+                    if model.pageMenu == nil { model.pageMenu = CGPoint(x: 250, y: 420) }
                 }
             }
         case "tape": model.send(.selectPen(.tape))
