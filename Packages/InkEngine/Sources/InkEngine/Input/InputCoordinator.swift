@@ -42,6 +42,7 @@ public final class InputCoordinator: NSObject {
     private var feedback: UICanvasFeedbackGenerator?
 
     private var singleTap: UITapGestureRecognizer?
+    private var fingerHold: UILongPressGestureRecognizer?
     private var doubleTap: UITapGestureRecognizer?
 
     private var activeTouch: UITouch?
@@ -102,6 +103,13 @@ public final class InputCoordinator: NSObject {
         for recognizer in [undo, redo, display, ghost, single, double] {
             capture.addGestureRecognizer(recognizer)
         }
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(fingerHeld(_:)))
+        hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        hold.cancelsTouchesInView = false
+        hold.delaysTouchesEnded = false
+        hold.delegate = self
+        fingerHold = hold
+        capture.addGestureRecognizer(hold)
         updateFingerRole()
 
         capture.addGestureRecognizer(
@@ -112,6 +120,7 @@ public final class InputCoordinator: NSObject {
     private func updateFingerRole() {
         // Touches of an acting finger arrive in the capture view, taps included.
         singleTap?.isEnabled = !fingerActs
+        fingerHold?.isEnabled = !fingerActs && tool != .readOnly
         // The pointer tool's taps should not have to wait for a possible second one.
         doubleTap?.isEnabled = !fingerActs && tool != .pointer
         viewport?.fingerRoleChanged()
@@ -269,6 +278,14 @@ public final class InputCoordinator: NSObject {
         publish()
     }
 
+    /// With these tools a pencil tap picks what it touches.
+    private var pencilTaps: Bool {
+        switch activeTool {
+        case .pointer, .lasso: true
+        case .ink, .eraser, .laser, .readOnly: false
+        }
+    }
+
     private func trace(_ touches: [UITouch], of touch: UITouch, phase: InputPhase) {
         let path = touches.map { pageLocation(of: $0) }
         guard let held = unsentTrace else {
@@ -278,7 +295,7 @@ public final class InputCoordinator: NSObject {
         let all = held + path
         if phase == .ended {
             unsentTrace = nil
-            if tap.isTap(at: touch.timestamp), touch.type != .pencil || activeTool == .pointer {
+            if tap.isTap(at: touch.timestamp), touch.type != .pencil || pencilTaps {
                 delegate?.inkInput(didTapAt: transform.toPage(tap.start))
             } else {
                 delegate?.inkInput(didTrace: all, phase: .began)
@@ -436,6 +453,11 @@ public final class InputCoordinator: NSObject {
         viewport?.toggleZoom(at: recognizer.location(in: captureView))
     }
 
+    @objc private func fingerHeld(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        delegate?.inkInput(didRequest: .showPageMenu(at: transform.toPage(recognizer.location(in: captureView))))
+    }
+
     @objc private func hoverChanged(_ recognizer: UIHoverGestureRecognizer) {
         guard activeTouch == nil, recognizer.state == .began || recognizer.state == .changed else {
             endHover()
@@ -462,6 +484,7 @@ extension InputCoordinator: UIGestureRecognizerDelegate {
         guard !isRejectingFingers else { return false }
         // Touching a page in motion only stops it.
         let isPlainTap = gestureRecognizer === singleTap || gestureRecognizer === doubleTap
+            || gestureRecognizer === fingerHold
         return !(isPlainTap && viewport?.isMoving == true)
     }
 
@@ -474,21 +497,31 @@ extension InputCoordinator: UIGestureRecognizerDelegate {
 extension InputCoordinator: UIPencilInteractionDelegate {
     public func pencilInteraction(_ interaction: UIPencilInteraction,
                                   didReceiveTap tap: UIPencilInteraction.Tap) {
-        let action = UIPencilInteraction.preferredTapAction
-        guard !isPencilDown, action != .ignore, action != .runSystemShortcut else { return }
+        guard !isPencilDown,
+              let request = command(for: UIPencilInteraction.preferredTapAction, at: tap.hoverPose?.location)
+        else { return }
         if let capture = captureView {
             let centre = CGPoint(x: capture.bounds.midX, y: capture.bounds.midY)
             feedback?.alignmentOccurred(at: tap.hoverPose?.location ?? centre)
         }
-        delegate?.inkInput(didRequest: .toggleEraser)
+        delegate?.inkInput(didRequest: request)
     }
 
     public func pencilInteraction(_ interaction: UIPencilInteraction,
                                   didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        let action = UIPencilInteraction.preferredSqueezeAction
         guard squeeze.phase == .ended, !isPencilDown,
-              action != .ignore, action != .runSystemShortcut else { return }
-        delegate?.inkInput(didRequest: .showPalette(at: squeeze.hoverPose?.location))
+              let request = command(for: UIPencilInteraction.preferredSqueezeAction,
+                                    at: squeeze.hoverPose?.location) else { return }
+        delegate?.inkInput(didRequest: request)
+    }
+
+    /// Follows the choices in the iPad's Apple Pencil settings.
+    private func command(for action: UIPencilPreferredAction, at point: CGPoint?) -> InkCommand? {
+        switch action {
+        case .ignore, .runSystemShortcut: nil
+        case .switchEraser, .switchPrevious: .toggleEraser
+        default: .showPalette(at: point)
+        }
     }
 }
 

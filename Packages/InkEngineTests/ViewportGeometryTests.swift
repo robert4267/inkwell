@@ -72,17 +72,6 @@ final class ViewportGeometryTests: XCTestCase {
         assertEqual(reveal(CGRect(x: 50, y: 100, width: 500, height: 50)), CGPoint(x: 90, y: 100))
     }
 
-    func testMixedTransformsKeepTheCommonPoint() {
-        let view = geometry(600, 800)
-        let point = CGPoint(x: 200, y: 300)
-        let anchor = CGPoint(x: 250, y: 350)
-        let a = view.transform(offset: view.offset(placing: point, at: anchor, zoom: 1), zoom: 1)
-        let b = view.transform(offset: view.offset(placing: point, at: anchor, zoom: 4), zoom: 4)
-        XCTAssertEqual(a.mixed(with: b, 0), a)
-        XCTAssertEqual(a.mixed(with: b, 1), b)
-        assertEqual(a.mixed(with: b, 0.3).toView(point), anchor)
-    }
-
     func testLandingUsesTheNearEdge() {
         let view = geometry(600, 800)
         let from = CGPoint(x: 200, y: 300)

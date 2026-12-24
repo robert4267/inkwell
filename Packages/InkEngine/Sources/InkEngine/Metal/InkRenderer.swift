@@ -46,6 +46,8 @@ public actor InkRenderer: InkRendering {
     private var isActive = true
     private var submittedFrame: UInt64 = 0
     private var tileFailures = 0
+    private var isTileFrameScheduled = false
+    private var frameBeforeNewestTile: UInt64 = 0
     private var idleCheckScheduled = false
     private var tileWaiters: [CheckedContinuation<Void, Never>] = []
     private var liveCache: (generation: UInt64, shaped: ShapedStroke)?
@@ -425,11 +427,38 @@ public actor InkRenderer: InkRendering {
         return true
     }
 
+    /// While frames are running, the next one shows the tile anyway.
+    private func showFinishedTiles() {
+        frameBeforeNewestTile = submittedFrame
+        guard !isTileFrameScheduled else { return }
+        isTileFrameScheduled = true
+        queue.asyncAfter(deadline: .now() + .milliseconds(8)) {
+            self.assumeIsolated { $0.checkFinishedTiles() }
+        }
+    }
+
+    private func checkFinishedTiles() {
+        isTileFrameScheduled = false
+        if submittedFrame == frameBeforeNewestTile { requestFrame() }
+    }
+
+    /// Returns once everything on screen is drawn in full, or after about half a second.
+    public func screenIsComplete() async {
+        for _ in 0..<30 {
+            guard isActive, layer != nil, pixelWidth > 0, pixelHeight > 0,
+                  tileFailures < InkRenderer.toleratedFailures else { return }
+            let left = gpu.store.work(for: viewport(width: pixelWidth, height: pixelHeight, scale: scale))
+            if gpu.store.jobCount + gpu.store.paintingCount == 0, left.paint.isEmpty, left.draw.isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(16))
+            if Task.isCancelled { return }
+        }
+    }
+
     private func finishTile(_ ticket: Int, succeeded: Bool) {
         gpu.store.finish(ticket, succeeded: succeeded, currentFrame: submittedFrame)
         tileFailures = succeeded ? 0 : tileFailures + 1
         resumeTileWaiters()
-        requestFrame()
+        showFinishedTiles()
         requestTiles()
     }
 

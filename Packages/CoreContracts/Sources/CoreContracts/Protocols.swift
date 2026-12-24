@@ -54,6 +54,8 @@ public enum InkCommand: Equatable, Sendable {
     case toggleEraser
     /// Squeeze. The point is in view space, nil when the pencil was out of hover range.
     case showPalette(at: CGPoint?)
+    /// A finger held still on the page. The point is in page space.
+    case showPageMenu(at: CGPoint)
     case togglePerformanceHUD
     /// Shows a reference picture over the app to compare layouts.
     case toggleGhostOverlay
@@ -111,8 +113,8 @@ public struct RulerEdge: Equatable, Sendable {
     }
 }
 
-public struct EraserSettings: Equatable, Sendable {
-    public enum Mode: Sendable {
+public struct EraserSettings: Equatable, Sendable, Codable {
+    public enum Mode: Sendable, Codable {
         /// Cuts exactly where the eraser passes.
         case precision
         /// Cuts like precision, and drops leftover crumbs shorter than the eraser.
@@ -122,7 +124,7 @@ public struct EraserSettings: Equatable, Sendable {
     }
 
     /// Which ink the eraser touches.
-    public enum Target: Sendable {
+    public enum Target: Sendable, Codable {
         /// All ink. Tape is only removed as a whole stroke.
         case everything
         case highlighter

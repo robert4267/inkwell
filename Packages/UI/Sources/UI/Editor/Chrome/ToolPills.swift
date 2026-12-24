@@ -1,12 +1,13 @@
 import CoreContracts
 import SwiftUI
 
-/// The options of the tool in hand.
+/// The options of a tool. `kind` is given, so that they stay the same while they make way for another tool's.
 struct ToolOptions: View {
     let model: EditorModel
+    let kind: ToolKind
 
     var body: some View {
-        switch model.tools.kind {
+        switch kind {
         case .pen: PenPill(model: model)
         case .eraser: EraserPill(model: model)
         case .lasso: LassoPill(model: model)
@@ -72,14 +73,28 @@ struct PenPill: View {
     let model: EditorModel
 
     var body: some View {
+        let preset = model.tools.preset
         HStack(spacing: 0) {
-            ForEach(PenChoice.allCases, id: \.self) { PenButton(model: model, choice: $0) }
+            HStack(spacing: 0) {
+                ForEach(PenChoice.allCases, id: \.self) { PenButton(model: model, choice: $0) }
+            }
+            .background(alignment: .leading) {
+                SelectionTile(slot: PenChoice.allCases.firstIndex(of: PenChoice(model.tools)))
+            }
             PillDivider()
-            ForEach(model.tools.preset.widths.indices, id: \.self) { WidthButton(model: model, slot: $0) }
+            HStack(spacing: 0) {
+                ForEach(preset.widths.indices, id: \.self) { WidthButton(model: model, slot: $0) }
+            }
+            .background(alignment: .leading) {
+                SelectionTile(slot: preset.widths.firstIndex(of: preset.style.width))
+            }
             PillDivider()
-            ForEach(model.tools.preset.colors, id: \.self) { PenColorButton(model: model, color: $0) }
+            // By slot, so that a swatch stays the same view while its colour changes.
+            ForEach(preset.colors.indices, id: \.self) { PenColorButton(model: model, slot: $0) }
             MoreColorsButton(model: model)
         }
+        .motion(Motion.standard, value: model.tools.pen)
+        .motion(Motion.standard, value: preset.colors.count)
     }
 }
 
@@ -92,12 +107,28 @@ private struct PenButton: View {
         let isOn = PenChoice(model.tools) == choice
         Button {
             if isOn { showsSettings = true } else { model.send(choice.action) }
-        } label: { PillIcon(icon: choice.icon, isOn: isOn) }
+        } label: { PillIcon(icon: choice.icon, isOn: isOn, hasTile: false) }
             .buttonStyle(ChromeButtonStyle())
             .accessibilityLabel(choice.title)
             .accessibilityHint(isOn ? "Opens its settings" : "")
             .accessibilityAddTraits(isOn ? .isSelected : [])
             .popover(isPresented: $showsSettings) { PenSettings(model: model, title: choice.title) }
+    }
+}
+
+/// A 44 pt line that stands for a thickness.
+struct WidthSample: View {
+    let width: Float
+    let tool: InkTool
+    let isOn: Bool
+
+    var body: some View {
+        Capsule()
+            .fill(isOn ? ChromeColor.accent : ChromeColor.ink)
+            .frame(width: 24, height: PenWidth.sample(width, tool: tool))
+            .frame(width: 44, height: 44)
+            .contentShape(.rect)
+            .motion(Motion.quick, value: isOn)
     }
 }
 
@@ -116,12 +147,7 @@ private struct WidthButton: View {
         return Button {
             if isOn { isEditing = true } else { model.send(.setPenWidth(width)) }
         } label: {
-            Capsule()
-                .fill(isOn ? ChromeColor.accent : ChromeColor.ink)
-                .frame(width: 24, height: PenWidth.sample(width, tool: model.tools.pen))
-                .frame(width: 44, height: 44)
-                .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))
-                .contentShape(.rect)
+            WidthSample(width: width, tool: model.tools.pen, isOn: isOn)
         }
         .buttonStyle(ChromeButtonStyle())
         .accessibilityLabel("Thickness \(slot + 1), \(PenWidth.label(PenWidth.millimetres(width)))")
@@ -167,19 +193,24 @@ private struct WidthEditor: View {
 
 private struct PenColorButton: View {
     let model: EditorModel
-    let color: InkColor
+    let slot: Int
     @State private var showsColors = false
 
     var body: some View {
+        // The row can shrink while this view is still on its way out.
+        if model.tools.preset.colors.indices.contains(slot) { button(model.tools.preset.colors[slot]) }
+    }
+
+    private func button(_ color: InkColor) -> some View {
         let isOn = model.tools.penStyle.color == color
-        Button {
+        return Button {
             if isOn { showsColors = true } else { model.send(.setPenColor(color)) }
         } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn) }
             .buttonStyle(ChromeButtonStyle())
             .accessibilityLabel(color.chromeName)
             .accessibilityHint(isOn ? "Opens the colours" : "")
             .accessibilityAddTraits(isOn ? .isSelected : [])
-            .popover(isPresented: $showsColors) { ColorPopover(model: model) }
+            .popover(isPresented: $showsColors) { ColorPopover(model: model, slot: slot) }
     }
 }
 
@@ -191,7 +222,7 @@ private struct MoreColorsButton: View {
         Button { showsColors = true } label: { PillIcon(icon: .plus) }
             .buttonStyle(ChromeButtonStyle())
             .accessibilityLabel("More colours")
-            .popover(isPresented: $showsColors) { ColorPopover(model: model) }
+            .popover(isPresented: $showsColors) { ColorPopover(model: model, slot: nil) }
     }
 }
 
@@ -211,7 +242,12 @@ struct EraserPill: View {
             PillChoice(title: "Standard", isOn: settings.mode == .standard) { model.setEraser(mode: .standard) }
             PillChoice(title: "Whole stroke", isOn: settings.mode == .stroke) { model.setEraser(mode: .stroke) }
             PillDivider()
-            ForEach(EraserPill.radii.indices, id: \.self) { size($0, current: settings.radius) }
+            HStack(spacing: 0) {
+                ForEach(EraserPill.radii.indices, id: \.self) { size($0, current: settings.radius) }
+            }
+            .background(alignment: .leading) {
+                SelectionTile(slot: EraserPill.radii.firstIndex(of: settings.radius))
+            }
             PillDivider()
             Button { showsOptions = true } label: {
                 PillIcon(icon: .options, isOn: settings.target != .everything || settings.autoDeselect)
@@ -230,8 +266,8 @@ struct EraserPill: View {
                 .fill(isOn ? ChromeColor.accent : ChromeColor.quiet)
                 .frame(width: 8 + CGFloat(slot) * 7, height: 8 + CGFloat(slot) * 7)
                 .frame(width: 44, height: 44)
-                .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))
                 .contentShape(.rect)
+                .motion(Motion.quick, value: isOn)
         }
         .buttonStyle(ChromeButtonStyle())
         .accessibilityLabel(["Small eraser", "Medium eraser", "Large eraser"][slot])

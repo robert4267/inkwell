@@ -66,6 +66,12 @@ follow GoodNotes 2026 as shown in the two reference videos. All artwork, templat
 - Paper: blank, dotted, squared, ruled narrow, ruled wide, Cornell, music, planners; white, cream, dark, custom colours.
 - Vertical or horizontal scrolling. Pulling past the last page adds one. Zoom to 400% and beyond.
 
+## Added after the GoodNotes comparison (robert, 2026-12-24: "add all 10")
+- Next build: hold a finger on the page to paste; page number that fades after a turn; thickness in the squeeze palette; reveal, hide or remove all tape; camera in the image tool; lists and mixed styles inside a text box; switch for auto-advance in the zoom window; reorder quick colours.
+- With saving [S5]: rotate pages, select several, copy or move them to another notebook; recover a deleted page.
+- Still owed from S3: toolbar at the bottom, fill and snapping for draw and hold, tape patterns, dragging a selection to another page.
+- At the end, if wanted: layers, editing handwriting after writing.
+
 ## Later slices
 - PDF [S4]: import, annotate, links, text selection, scanner, vector and flattened export, print.
 - Storage [S5]: crash-safe files, Files app access, backup and restore.

@@ -2,10 +2,10 @@ import CoreGraphics
 
 // Contracts for the rich editing tools of slices 2 and 3.
 
-public struct LassoSettings: Equatable, Sendable {
-    public enum Shape: Sendable { case freehand, rectangle }
+public struct LassoSettings: Equatable, Sendable, Codable {
+    public enum Shape: Sendable, Codable { case freehand, rectangle }
 
-    public struct Filter: OptionSet, Sendable {
+    public struct Filter: OptionSet, Sendable, Codable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
         public static let handwriting = Filter(rawValue: 1)

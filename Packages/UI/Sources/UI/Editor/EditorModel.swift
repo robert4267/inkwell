@@ -55,6 +55,10 @@ final class EditorModel {
     var showsGhostOverlay = false
     /// View-space centre of the squeeze palette.
     var palette: CGPoint?
+    /// While the pencil or a finger is doing a tool's work.
+    private(set) var isDrawing = false
+    /// Page-space point of the menu that a held finger opens.
+    var pageMenu: CGPoint?
     /// A link the user tapped, for the interface to open.
     var openedURL: URL?
 
@@ -93,7 +97,16 @@ final class EditorModel {
         weak var view: InkMetalView?
     }
 
-    init() throws {
+    @ObservationIgnored private let defaults: UserDefaults?
+    private static let toolsKey = "editor.tools"
+
+    /// Remembers the tool settings in `defaults`, when given.
+    init(defaults: UserDefaults? = nil) throws {
+        self.defaults = defaults
+        if let data = defaults?.data(forKey: Self.toolsKey),
+           let saved = try? JSONDecoder().decode(ToolState.self, from: data) {
+            tools = saved
+        }
         let document = workspace.active
         self.document = document
         page = document.pages[0]
@@ -107,6 +120,13 @@ final class EditorModel {
         syncInput()
         showCurrentPage()
     }
+
+    // MARK: Tape
+
+    var hasTape: Bool { page.strokes.contains { $0.style.tool == .tape } }
+    func revealAllTape() { perform(TapeEditor.revealAll(in: page)) }
+    func hideAllTape() { perform(TapeEditor.hideAll(in: page)) }
+    func removeAllTape() { perform(TapeEditor.removeAll(in: page)) }
 
     // MARK: Surfaces
 
@@ -131,6 +151,7 @@ final class EditorModel {
     func send(_ action: ToolAction) {
         let before = tools.kind
         tools.reduce(action)
+        saveTools()
         if tools.kind != before || tools.isReadOnly {
             finishEditing()
             if tools.kind != .lasso { clearSelection() }
@@ -141,7 +162,13 @@ final class EditorModel {
     /// For the plain switches of `ToolState`, such as draw and hold.
     func setOption(_ option: WritableKeyPath<ToolState, Bool>, _ value: Bool) {
         tools[keyPath: option] = value
+        saveTools()
         syncInput()
+    }
+
+    private func saveTools() {
+        guard let defaults, let data = try? JSONEncoder().encode(tools) else { return }
+        defaults.set(data, forKey: Self.toolsKey)
     }
 
     private func syncInput() {
@@ -313,7 +340,6 @@ final class EditorModel {
         guard !selection.strokes.isEmpty else { return }
         let ink = FloatingInk(strokes: Set(selection.strokes), transform: transform)
         everyRenderer { $0.enqueueFloating(ink) }
-        needsFrame()
     }
 
     func commitSelectionTransform() {
@@ -376,14 +402,14 @@ final class EditorModel {
         deleteSelection()
     }
 
-    /// For the keyboard shortcut: whatever was copied last, here or in another app.
-    func pasteNewest() {
+    /// Whatever was copied last, here or in another app. In the middle of the view, or around `point`.
+    func pasteNewest(at point: CGPoint? = nil) {
         let board = UIPasteboard.general
         let isNewer = canPaste ? board.changeCount != EditorModel.clipboardCount : true
         if isNewer, board.hasImages || board.hasStrings {
-            MediaTransfer.insert(board.itemProviders, into: self)
+            MediaTransfer.insert(board.itemProviders, into: self, at: point)
         } else {
-            paste()
+            paste(at: point)
         }
     }
 
@@ -449,6 +475,7 @@ final class EditorModel {
             items: copy.itemInsertions.sorted { $0.index < $1.index }.map(\.item),
             strokes: copy.insertions.sorted { $0.index < $1.index }.map(\.stroke)), at: i + 1)
         document.currentIndex = document.index(of: page.id) ?? 0
+        if id == page.id { goToPage(i + 1) }
     }
 
     func deletePage(_ id: PageID) {
@@ -508,12 +535,25 @@ final class EditorModel {
 // MARK: - Input
 
 extension EditorModel: InkInputDelegate {
+    /// Runs for every pencil event, so observers only hear about real changes.
+    private func setDrawing(_ value: Bool) {
+        if isDrawing != value { isDrawing = value }
+        if value, pageMenu != nil { pageMenu = nil }
+    }
+
     func inkInput(didUpdate stroke: LiveStroke) {
+        setDrawing(true)
         if palette != nil { palette = nil }
         needsFrame()
     }
 
     func inkInput(didFinish stroke: Stroke) {
+        setDrawing(false)
+        if isHeldDot(stroke), takeLoop(at: stroke.points[0].location) {
+            mailbox.clear(stroke.id)
+            needsFrame()
+            return
+        }
         var stroke = stroke
         if tools.isShapePen, let shape = recognizer.recognize(stroke.points) {
             stroke = Stroke(id: stroke.id, style: ShapeRecognizer.style(for: stroke.style),
@@ -539,7 +579,10 @@ extension EditorModel: InkInputDelegate {
         }
     }
 
-    func inkInputDidCancel(_ id: StrokeID) { needsFrame() }
+    func inkInputDidCancel(_ id: StrokeID) {
+        setDrawing(false)
+        needsFrame()
+    }
 
     func inkInput(didRevise stroke: Stroke) {
         guard !tidied.contains(stroke.id) else { return }
@@ -550,6 +593,7 @@ extension EditorModel: InkInputDelegate {
     }
 
     func inkInput(didErase path: [CGPoint], phase: InputPhase) {
+        setDrawing(phase == .began || phase == .moved)
         guard case .eraser(let settings) = tools.active else { return }
         if palette != nil { palette = nil }
         if phase == .began { undoStack.beginGroup() }
@@ -571,14 +615,20 @@ extension EditorModel: InkInputDelegate {
         case .redo: redo()
         case .toggleEraser: send(.toggleEraser)
         case .showPalette(let point):
-            palette = palette == nil
-                ? point ?? CGPoint(x: viewSize.width / 2, y: viewSize.height / 2) : nil
+            Motion.perform(Motion.quick) {
+                palette = palette == nil
+                    ? point ?? CGPoint(x: viewSize.width / 2, y: viewSize.height / 2) : nil
+            }
+        case .showPageMenu(let point):
+            guard editingItem == nil, palette == nil else { return }
+            pageMenu = point
         case .togglePerformanceHUD: showsPerformance.toggle()
         case .toggleGhostOverlay: showsGhostOverlay.toggle()
         }
     }
 
     func inkInput(didTrace path: [CGPoint], phase: InputPhase) {
+        setDrawing(phase == .began || phase == .moved)
         switch tools.active {
         case .lasso(let settings): traceLasso(path, phase: phase, settings: settings)
         case .laser:
@@ -652,6 +702,10 @@ extension EditorModel: InkInputDelegate {
     }
 
     func inkInput(didTapAt point: CGPoint) {
+        if pageMenu != nil {
+            pageMenu = nil
+            return
+        }
         if palette != nil {
             palette = nil
             return
@@ -661,7 +715,7 @@ extension EditorModel: InkInputDelegate {
         let tester = PageHitTester(page: page, index: index)
         let hit = tester.topmost(at: point, tolerance: tolerance)
         if case .stroke(let id)? = hit, page.strokes.contains(where: { $0.id == id && $0.style.tool == .tape }) {
-            perform(TapeEditor.toggle(id, in: page))
+            toggleTape(id)
             return
         }
         if tools.isReadOnly {
@@ -708,6 +762,16 @@ extension EditorModel: InkInputDelegate {
             insert(PageItem(frame: CGRect(x: point.x - 50, y: point.y - 35, width: 100, height: 70),
                             content: .shape(shapeItem())))
         case .lasso, .pen, .eraser, .elements, .image, .laser: break
+        }
+    }
+
+    /// Resting the pencil inside a fresh loop selects its content. A quick dot stays ink, such as the one on an i.
+    private func isHeldDot(_ stroke: Stroke) -> Bool {
+        guard let first = stroke.points.first, let last = stroke.points.last,
+              last.timestamp - first.timestamp >= 0.3 else { return false }
+        let slop = 4 / camera.transform.zoom
+        return stroke.points.allSatisfy {
+            hypot($0.location.x - first.location.x, $0.location.y - first.location.y) <= slop
         }
     }
 
@@ -760,6 +824,8 @@ extension EditorModel: ViewportDelegate {
         let i = document.currentIndex + (turn == .next ? 1 : -1)
         if document.pages.indices.contains(i) { switchPage(to: i) }
     }
+
+    func viewportCanvasIsReady(_ viewport: ViewportController) async { await renderer.screenIsComplete() }
 
     func viewportDidRequestPage(_ viewport: ViewportController) {
         document.insert(PageDocument(size: page.size, paper: page.paper), at: document.pages.count)

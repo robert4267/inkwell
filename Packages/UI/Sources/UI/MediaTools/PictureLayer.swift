@@ -10,7 +10,7 @@ struct PictureLayer: View {
         PictureHost(state: PictureState(
             page: model.page, camera: model.camera.transform, selection: model.selection,
             transform: model.selectionTransform, isTransforming: model.isTransformingSelection,
-            connector: model.media.connector, draft: model.trace.draft, editing: model.editingItem))
+            connector: model.media.connector, draft: model.trace.draft, editing: model.editingItem, motion: model.media.motion))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -26,6 +26,8 @@ struct PictureState {
     var connector: PageItem?
     var draft: PageItem?
     var editing: ItemID?
+    /// The newest one, which may be over.
+    var motion: PageMotion?
 }
 
 private struct PictureHost: UIViewRepresentable {
@@ -41,6 +43,8 @@ final class PictureLayerView: UIView {
 
     private let main = ItemPictureView(frame: .zero)
     private let followers = ItemPictureView(frame: .zero)
+    private let motion = PageMotionView(frame: .zero)
+    private var seenMotion: UUID?
     private var state: PictureState?
     private var preview: SelectionPreview?
     /// Everything shown now, by the page it is on.
@@ -54,6 +58,7 @@ final class PictureLayerView: UIView {
         isUserInteractionEnabled = false
         addSubview(followers)
         addSubview(main)
+        addSubview(motion)
     }
 
     @available(*, unavailable)
@@ -73,13 +78,28 @@ final class PictureLayerView: UIView {
             showDrag(of: selection, new)
         } else {
             preview = nil
-            if new.isTransforming { return clear() }
+            if new.isTransforming {
+                motion.stop()
+                return clear()
+            }
             if let editing, new.editing != editing {
                 begin(new, items: [editing], strokes: Set(ItemEditor.strokes(onNote: editing, in: new.page)))
             }
             settle(new)
         }
         editing = new.editing
+        play(new)
+    }
+
+    private func play(_ state: PictureState) {
+        let isBusy = state.isTransforming || state.draft != nil || state.editing != nil
+        if isBusy { motion.stop() } else { motion.check(page: state.page, camera: state.camera) }
+        guard let new = state.motion, new.id != seenMotion else { return }
+        seenMotion = new.id
+        guard !isBusy, new.page == state.page, !bounds.isEmpty else { return }
+        clear()
+        motion.frame = bounds
+        motion.play(new, camera: state.camera)
     }
 
     private func begin(_ state: PictureState, items: Set<ItemID>, strokes: Set<StrokeID>) {
@@ -104,16 +124,18 @@ final class PictureLayerView: UIView {
             followers.show(nil, camera: state.camera, canvas: bounds)
             return
         }
+        let reuses = current.reusesPicture(for: state.transform)
+        if reuses {
+            main.show(current.picture, camera: state.camera, moved: state.transform, canvas: bounds)
+            // Nothing follows, so there is nothing to work out.
+            if current.followers.isEmpty { return followers.show(nil, camera: state.camera, canvas: bounds) }
+        }
         let moved = current.moved(by: state.transform)
         let lines = moved.items.filter { current.followers.contains($0.id) }
         followers.show(ItemPicture(items: lines, paper: paper), camera: state.camera, canvas: bounds)
-        let isMove = state.transform.isOnlyMove
-        let source = isMove ? current.page : moved
-        main.show(ItemPicture(items: source.items.filter { !current.followers.contains($0.id) },
-                              strokes: source.strokes, paper: paper),
-                  camera: state.camera,
-                  offset: isMove ? CGVector(dx: state.transform.tx, dy: state.transform.ty) : .zero,
-                  canvas: bounds)
+        guard !reuses else { return }
+        main.show(ItemPicture(items: moved.items.filter { !current.followers.contains($0.id) },
+                              strokes: moved.strokes, paper: paper), camera: state.camera, canvas: bounds)
     }
 
     /// Keeps the final picture until the renderer has caught up.

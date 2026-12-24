@@ -46,6 +46,7 @@ targets:
         # The tab row behind the status bar is dark blue on every paper.
         UIViewControllerBasedStatusBarAppearance: false
         UIStatusBarStyle: UIStatusBarStyleLightContent
+        NSCameraUsageDescription: Inkwell uses the camera when you take a photo for a page.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSceneManifest:

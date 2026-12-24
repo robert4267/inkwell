@@ -14,37 +14,51 @@ struct FloatingChrome: View {
                                         undoOnRight: settings.undoOnRight)
             ZStack(alignment: .topLeading) {
                 pills(layout)
-                if model.showsPagePanel {
-                    PagePanel(model: model, isDocked: layout.isPanelDocked)
-                        .frame(width: FloatingLayout.panelWidth, height: geometry.size.height)
+                ZStack {
+                    if model.showsPagePanel {
+                        PagePanel(model: model, isDocked: layout.isPanelDocked)
+                            .frame(width: FloatingLayout.panelWidth, height: geometry.size.height)
+                            .slides(from: .leading)
+                    }
                 }
-                if let point = model.palette {
-                    // The canvas starts to the right of a docked panel.
-                    let inset = layout.isPanelDocked ? FloatingLayout.panelWidth : 0
-                    let center = PaletteLayout.center(for: CGPoint(x: point.x + inset, y: point.y), in: geometry.size)
-                    SqueezePalette(model: model)
-                        .offset(x: center.x - PaletteLayout.radius, y: center.y - PaletteLayout.radius)
-                }
+                .allowsHitTesting(model.showsPagePanel)
+                // The canvas starts to the right of a docked panel.
+                PaletteLayer(model: model, size: geometry.size,
+                             inset: layout.isPanelDocked ? FloatingLayout.panelWidth : 0)
                 if model.showsGhostOverlay {
                     GhostOverlay(model: model, canvas: geometry.frame(in: .global))
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            // Moves the pills along with the panel.
+            .motion(Motion.panel, value: model.showsPagePanel)
         }
     }
 
+    /// The stacks around optional parts stay, so that a part on its way out takes no more touches.
     @ViewBuilder
     private func pills(_ layout: FloatingLayout) -> some View {
         let showsOptions = !model.tools.isReadOnly
         let options = layout.options(contentWidth: optionsWidth, place: settings.pillPlace)
         UndoPill(model: model)
             .offset(x: layout.undo.minX, y: layout.undo.minY)
-        if model.showsTimer {
-            FloatingTimer(model: model, layout: layout, home: layout.timer(avoiding: showsOptions ? options : nil))
+        ZStack(alignment: .topLeading) {
+            if model.showsTimer {
+                FloatingTimer(model: model, layout: layout, home: layout.timer(avoiding: showsOptions ? options : nil))
+                    .slides(from: settings.undoOnRight ? .trailing : .leading)
+            }
         }
-        if showsOptions {
-            OptionPill(model: model, layout: layout, frame: options, contentWidth: $optionsWidth)
+        .allowsHitTesting(model.showsTimer)
+        .motion(Motion.panel, value: model.showsTimer)
+        .motion(Motion.standard, value: showsOptions)
+        ZStack(alignment: .topLeading) {
+            if showsOptions {
+                OptionPill(model: model, layout: layout, frame: options, contentWidth: $optionsWidth)
+                    .slides(from: .top)
+            }
         }
+        .allowsHitTesting(showsOptions)
+        .motion(Motion.standard, value: showsOptions)
     }
 }
 
@@ -73,6 +87,7 @@ private struct OptionPill: View {
     let layout: FloatingLayout
     let frame: CGRect
     @Binding var contentWidth: CGFloat
+    @State private var isMeasured = false
     @GestureState private var travel = CGSize.zero
 
     private var isMovable: Bool { contentWidth <= layout.area.width }
@@ -87,11 +102,17 @@ private struct OptionPill: View {
 
     var body: some View {
         let shown = moved(by: travel)
+        let kind = model.tools.kind
         ScrollView(.horizontal) {
-            ToolOptions(model: model)
-                .padding(4)
-                .fixedSize(horizontal: true, vertical: false)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+            ZStack(alignment: .leading) {
+                ToolOptions(model: model, kind: kind)
+                    .padding(4)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured($0, of: kind) }
+                    .id(kind)
+                    .transition(.crossfade)
+            }
+            .motion(Motion.standard, value: kind)
         }
         .scrollIndicators(.hidden)
         .scrollDisabled(isMovable)
@@ -104,6 +125,20 @@ private struct OptionPill: View {
         .offset(x: shown.minX, y: shown.minY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(model.tools.kind.chromeTitle) options")
+    }
+
+    /// The pill grows or shrinks to the new width, except when it first appears.
+    private func measured(_ width: CGFloat, of kind: ToolKind) {
+        // The options of the previous tool are still there while they fade out.
+        guard kind == model.tools.kind else { return }
+        let isFirst = !isMeasured
+        isMeasured = true
+        guard width != contentWidth else { return }
+        if isFirst {
+            contentWidth = width
+        } else {
+            Motion.perform(Motion.standard) { contentWidth = width }
+        }
     }
 
     private var move: some Gesture {
@@ -141,6 +176,48 @@ private struct FloatingTimer: View {
     }
 }
 
+/// Grows the palette out of the pencil's tip.
+private struct PaletteLayer: View {
+    let model: EditorModel
+    let size: CGSize
+    /// Where the canvas starts.
+    let inset: CGFloat
+    /// The tip when the palette was last open, for the way out.
+    @State private var lastTip = CGPoint.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isOpen = model.palette != nil
+        let tip = model.palette.map { inWindow($0) } ?? lastTip
+        let center = PaletteLayout.center(for: tip, in: size)
+        let side = PaletteLayout.radius * 2
+        let opening = reduceMotion ? Motion.reduced : Motion.quick
+        ZStack {
+            if isOpen {
+                SqueezePalette(model: model)
+                    .transition(growth(from: UnitPoint(x: (tip.x - center.x) / side + 0.5,
+                                                       y: (tip.y - center.y) / side + 0.5)))
+            }
+        }
+        .frame(width: side, height: side)
+        .allowsHitTesting(isOpen)
+        // Only opening. A choice animates its own closing, and writing beside the palette removes it at once.
+        .transaction(value: isOpen) { transaction in
+            if isOpen { transaction.animation = opening }
+        }
+        .offset(x: center.x - PaletteLayout.radius, y: center.y - PaletteLayout.radius)
+        .onChange(of: model.palette) { _, point in
+            if let point { lastTip = inWindow(point) }
+        }
+    }
+
+    private func inWindow(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x + inset, y: point.y) }
+
+    private func growth(from anchor: UnitPoint) -> AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.5, anchor: anchor).combined(with: .opacity)
+    }
+}
+
 /// Opens where the pencil was squeezed.
 private struct SqueezePalette: View {
     let model: EditorModel
@@ -156,8 +233,7 @@ private struct SqueezePalette: View {
                 // Keeps the pencil from writing between the buttons.
                 .onTapGesture {}
                 .accessibilityHidden(true)
-            ForEach(Array(zip(kinds, PaletteLayout.offsets(count: kinds.count, radius: PaletteLayout.outerRadius))),
-                    id: \.0) { kind, offset in
+            ForEach(Array(zip(kinds, PaletteLayout.toolOffsets(count: kinds.count))), id: \.0) { kind, offset in
                 Button { pick(.select(kind)) } label: {
                     PillIcon(icon: kind.chromeIcon, isOn: model.tools.kind == kind)
                 }
@@ -175,17 +251,40 @@ private struct SqueezePalette: View {
                 .accessibilityLabel(color.chromeName)
                 .offset(offset)
             }
-            Button { model.palette = nil } label: { PillIcon(icon: .close) }
+            widths
+            Button(action: close) { PillIcon(icon: .close) }
                 .accessibilityLabel("Close")
         }
         .buttonStyle(ChromeButtonStyle())
         .frame(width: PaletteLayout.radius * 2, height: PaletteLayout.radius * 2)
     }
 
+    /// The quick thicknesses of the pen in hand.
+    private var widths: some View {
+        let preset = model.tools.preset
+        let selected = preset.widths.firstIndex(of: preset.style.width)
+        return ForEach(Array(zip(preset.widths, PaletteLayout.widthOffsets(count: preset.widths.count)).enumerated()),
+                       id: \.offset) { slot, entry in
+            let (width, offset) = entry
+            Button {
+                model.send(.setPenWidth(width))
+                pick(.select(.pen))
+            } label: {
+                WidthSample(width: width, tool: model.tools.pen, isOn: slot == selected)
+                    .background(ChromeColor.selected.opacity(slot == selected ? 1 : 0), in: .rect(cornerRadius: 10))
+            }
+            .accessibilityLabel("Thickness \(slot + 1), \(PenWidth.label(PenWidth.millimetres(width)))")
+            .accessibilityAddTraits(slot == selected ? .isSelected : [])
+            .offset(offset)
+        }
+    }
+
     private func pick(_ action: ToolAction) {
         model.send(action)
-        model.palette = nil
+        close()
     }
+
+    private func close() { Motion.perform(Motion.quick) { model.palette = nil } }
 }
 
 /// A reference picture over the whole app, for comparing layouts. Only its button takes touches.

@@ -10,15 +10,23 @@ import SwiftUI
 final class ZoomWindowState {
     /// After the pencil lifts there is this much time to dot an i before the window moves on.
     private static let advanceDelay: Duration = .milliseconds(300)
+    private static let autoAdvanceKey = "zoomWindow.autoAdvance"
 
     private(set) var geometry = ZoomWindowGeometry()
+    /// What the window shows at this moment. On its way to `geometry` while the picture glides.
+    private(set) var shown = PageTransform.identity
     /// The last move was refused because the page ends here.
     private(set) var isAtEndOfPage = false
     /// Wanted height of the panel without the space for the keyboard.
     var panelHeight: CGFloat = 270
+    /// Whether writing in the blue zone moves the window on. Remembered between launches.
+    private(set) var autoAdvances: Bool
     /// Height of the canvas covered by the panel.
     @ObservationIgnored var coveredHeight: CGFloat = 0
 
+    @ObservationIgnored private let defaults: UserDefaults
+    /// Counts openings. A panel that is still sliding out must not disturb the one that replaced it.
+    @ObservationIgnored private var session = 0
     @ObservationIgnored private weak var model: EditorModel?
     @ObservationIgnored private weak var view: ZoomWindowView?
     @ObservationIgnored private var pageID: PageID?
@@ -32,18 +40,42 @@ final class ZoomWindowState {
     @ObservationIgnored private var frameDrag: (rect: CGRect, resizes: Bool)?
     @ObservationIgnored private var zoneDrag: CGFloat?
 
-    func open(in model: EditorModel) {
-        self.model = model
-        showPage()
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        autoAdvances = defaults.object(forKey: Self.autoAdvanceKey) as? Bool ?? true
     }
+
+    /// Returns the session, which `close` wants back.
+    func open(in model: EditorModel) -> Int {
+        session += 1
+        self.model = model
+        view = nil
+        isBusy = false
+        showPage()
+        return session
+    }
+
+    func isCurrent(_ session: Int) -> Bool { session == self.session }
 
     func connect(_ view: ZoomWindowView) {
         self.view = view
         isBusy = false
-        view.show(geometry.transform, animated: false)
+        view.show(geometry.transform, move: .jump)
+        shown = geometry.transform
     }
 
-    func close() {
+    /// The magnified part as the window shows it at this moment, in page space.
+    var shownRect: CGRect {
+        CGRect(x: -shown.origin.x / shown.zoom, y: -shown.origin.y / shown.zoom,
+               width: geometry.viewSize.width / shown.zoom, height: geometry.viewSize.height / shown.zoom)
+    }
+
+    func pictureMoved(to transform: PageTransform, in view: ZoomWindowView) {
+        if view === self.view { shown = transform }
+    }
+
+    func close(_ session: Int) {
+        guard isCurrent(session) else { return }
         forgetWriting()
         revealTask?.cancel()
         view = nil
@@ -60,14 +92,14 @@ final class ZoomWindowState {
         let isOther = page.id != pageID
         pageID = page.id
         forgetWriting()
-        update(animated: false) {
+        update(.jump) {
             $0.show(ZoomWindowPage(page, drawing: model.backdrop), restarts: isOther)
         }
         revealSoon()
     }
 
     func layout(in size: CGSize) {
-        update(animated: false) { $0.resize(to: size) }
+        update(.jump) { $0.resize(to: size) }
         revealSoon()
     }
 
@@ -84,20 +116,32 @@ final class ZoomWindowState {
         if isStuck { reportEndOfPage() }
     }
 
+    func setAutoAdvance(_ isOn: Bool) {
+        autoAdvances = isOn
+        defaults.set(isOn, forKey: Self.autoAdvanceKey)
+        forgetWriting()
+    }
+
     private func step(_ change: (inout ZoomWindowGeometry) -> Void) {
         guard !isBusy else { return }
         forgetWriting()
-        update(animated: true, change)
+        update(.glide, change)
         reveal()
     }
 
-    private func update(animated: Bool, _ change: (inout ZoomWindowGeometry) -> Void) {
+    private func update(_ move: ZoomWindowView.Move, _ change: (inout ZoomWindowGeometry) -> Void) {
         var new = geometry
         change(&new)
         if isAtEndOfPage { isAtEndOfPage = false }
         guard new != geometry else { return }
+        // A dragged frame snaps from line to line.
+        let snaps = move == .follow && new.line != geometry.line
         geometry = new
-        view?.show(new.transform, animated: animated)
+        if let view {
+            view.show(new.transform, move: snaps ? .glide : move)
+        } else {
+            shown = new.transform
+        }
     }
 
     private func reportEndOfPage() {
@@ -117,11 +161,11 @@ final class ZoomWindowState {
         guard !isBusy, var drag = frameDrag else { return }
         if drag.resizes {
             drag.rect.size.width += delta.dx
-            update(animated: false) { $0.setWidth(drag.rect.width) }
+            update(.follow) { $0.setWidth(drag.rect.width) }
         } else {
             drag.rect.origin.x += delta.dx
             drag.rect.origin.y += delta.dy
-            update(animated: false) { $0.move(to: drag.rect.origin) }
+            update(.follow) { $0.move(to: drag.rect.origin) }
         }
         frameDrag = drag
     }
@@ -136,7 +180,7 @@ final class ZoomWindowState {
     func dragZone(by dx: CGFloat) {
         guard !isBusy, geometry.isReady, let start = zoneDrag else { return }
         zoneDrag = start + dx
-        update(animated: false) { $0.setZone(1 - (start + dx) / $0.viewSize.width) }
+        update(.follow) { $0.setZone(1 - (start + dx) / $0.viewSize.width) }
     }
 
     func endZoneDrag() { zoneDrag = nil }
@@ -154,6 +198,7 @@ final class ZoomWindowState {
     /// `inkEnd` is the right end of a new stroke in page space. Nil when nothing was written.
     func pencilEnded(inkEnd: CGFloat? = nil) {
         isBusy = false
+        guard autoAdvances else { return }
         if let inkEnd, reached != nil || inkEnd >= geometry.zoneStart {
             reached = max(reached ?? inkEnd, inkEnd)
         }
@@ -170,7 +215,7 @@ final class ZoomWindowState {
         guard !isBusy, let inkEnd = reached else { return }
         reached = nil
         var step = ZoomWindowGeometry.Step.moved
-        update(animated: true) { step = $0.advance(past: inkEnd) }
+        update(.glide) { step = $0.advance(past: inkEnd) }
         if step == .endOfPage { reportEndOfPage() } else { reveal() }
     }
 

@@ -23,6 +23,8 @@ struct ViewportGeometry: Equatable, Sendable {
 
     var fitWidthZoom: CGFloat { viewSize.width / pageSize.width }
     var fitPageZoom: CGFloat { min(fitWidthZoom, viewSize.height / pageSize.height) }
+    /// Where a double tap on the whole page leads: the page's width, if that is clearly closer.
+    var closerZoom: CGFloat { fitWidthZoom > fitPageZoom * 1.3 ? fitWidthZoom : fitPageZoom * 2 }
     var zoomRange: ClosedRange<CGFloat> { fitPageZoom...max(fitPageZoom, Self.maximumZoom) }
 
     var visibleHeight: CGFloat { max(viewSize.height - bottomInset, 1) }
@@ -105,15 +107,6 @@ struct ViewportGeometry: Equatable, Sendable {
     }
 }
 
-extension PageTransform {
-    /// Every point that is in the same place in both transforms stays there all the way.
-    func mixed(with other: PageTransform, _ t: CGFloat) -> PageTransform {
-        PageTransform(zoom: zoom + (other.zoom - zoom) * t,
-                      origin: CGPoint(x: origin.x + (other.origin.x - origin.x) * t,
-                                      y: origin.y + (other.origin.y - origin.y) * t))
-    }
-}
-
 /// When a drag past the page's edge turns the page. Distances are view points.
 enum PageTurnRules {
     /// Pull needed to add a page.
@@ -126,15 +119,24 @@ enum PageTurnRules {
         return abs(along) > 1.5 * abs(across)
     }
 
+    /// Points per second. A page thrown back at this speed goes back, however far it was pulled.
+    static let throwBack: CGFloat = 300
+
     /// `velocity` is positive when the finger was still pulling further.
     static func commits(distance: CGFloat, velocity: CGFloat, extent: CGFloat) -> Bool {
-        distance > 0 && distance + velocity * 0.2 > extent * 0.25
+        distance > 0 && velocity > -throwBack && distance + velocity * 0.2 > extent * 0.25
     }
 
     /// Rubber band: follows the finger ever less, and never past `extent`.
     static func resisted(_ distance: CGFloat, extent: CGFloat) -> CGFloat {
         let pull = max(0, distance) * resistance
         return pull * extent / (extent + pull)
+    }
+
+    /// How much of the finger's speed is left at this distance.
+    static func resistedShare(at distance: CGFloat, extent: CGFloat) -> CGFloat {
+        let share = extent / (extent + max(0, distance) * resistance)
+        return resistance * share * share
     }
 
     /// Finger travel behind a small rubber-banded distance.
@@ -156,7 +158,13 @@ struct Spring: Equatable, Sendable {
         return (displacement + (velocity + frequency * displacement) * t) * exp(-frequency * t)
     }
 
+    func velocity(at time: CGFloat) -> CGFloat {
+        let t = max(0, time)
+        return (velocity - frequency * (velocity + frequency * displacement) * t) * exp(-frequency * t)
+    }
+
+    /// Passing through zero at speed does not count.
     func isAtRest(at time: CGFloat, tolerance: CGFloat) -> Bool {
-        time > 0 && abs(value(at: time)) < tolerance
+        time > 0 && abs(value(at: time)) < tolerance && abs(velocity(at: time)) < tolerance * frequency
     }
 }

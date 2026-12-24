@@ -8,6 +8,7 @@ struct ZoomWindowPanel: View {
     let available: CGFloat
     @State private var canvas: ZoomWindowView?
     @State private var hasFailed = false
+    @State private var session: Int?
     @State private var clearance: CGFloat = 0
     /// Height on screen without the clearance.
     @State private var shownHeight: CGFloat = 0
@@ -26,7 +27,9 @@ struct ZoomWindowPanel: View {
             VStack(spacing: 0) {
                 ZoomWindowHeader(model: model, shownHeight: shownHeight)
                 Divider()
-                writingArea.frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZStack { writingArea }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .motion(Motion.quick, value: canvas == nil)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
             .padding(.bottom, clearance)
@@ -48,6 +51,7 @@ struct ZoomWindowPanel: View {
             ZoomWindowCanvas(view: canvas, tool: model.tools.active, options: model.inputOptions)
                 .overlay { ZoomWindowMarks(model: model) }
                 .clipped()
+                .transition(.opacity)
         } else if hasFailed {
             ContentUnavailableView("Zoom window unavailable", systemImage: "exclamationmark.triangle",
                                    description: Text("There is not enough graphics memory right now."))
@@ -58,10 +62,11 @@ struct ZoomWindowPanel: View {
 
     private func open() async {
         guard canvas == nil else { return }
-        state.open(in: model)
+        let session = state.open(in: model)
+        self.session = session
         // The main canvas lets go of its memory before the second one takes any.
         await model.renderer.setMemoryLimit(ZoomWindowView.mainMemoryLimit)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, state.isCurrent(session) else { return }
         do {
             canvas = try ZoomWindowView(model: model)
         } catch {
@@ -73,7 +78,7 @@ struct ZoomWindowPanel: View {
     private func close() {
         canvas?.close()
         canvas = nil
-        state.close()
+        if let session { state.close(session) }
         let model = model
         Task {
             // Gives the second renderer time to finish its last frame and go away.
@@ -154,6 +159,9 @@ private struct ZoomWindowHeader: View {
             ForEach(ZoomWindowGeometry.zoomLevels, id: \.self) { level in
                 Button(Self.percent(level)) { state.setZoom(level) }
             }
+            Divider()
+            Toggle("Move on automatically", isOn: Binding(get: { state.autoAdvances },
+                                                           set: { state.setAutoAdvance($0) }))
         } label: {
             Text(Self.percent(state.geometry.zoom))
                 .font(.system(size: 15, weight: .medium).monospacedDigit())
@@ -161,7 +169,7 @@ private struct ZoomWindowHeader: View {
                 .frame(width: 60, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel(Text("Zoom level"))
+        .accessibilityLabel(Text("Zoom level and options"))
         .accessibilityValue(Text(Self.percent(state.geometry.zoom)))
     }
 
@@ -207,14 +215,16 @@ private struct ZoomWindowMarks: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            zone
+            if state.autoAdvances { zone }
             if let ruler = model.ruler {
-                RulerDrawing(ruler: ruler, transform: state.geometry.transform, unit: unit)
+                RulerDrawing(ruler: ruler, transform: state.shown, unit: unit)
             }
             FingerDragArea(surface: ZoomWindowView.self,
-                           contains: { abs($0.x - state.zoneEdge) <= 22 }, onDrag: dragZone)
+                           contains: { state.autoAdvances && abs($0.x - state.zoneEdge) <= 22 }, onDrag: dragZone)
         }
-        .overlay(alignment: .top) { endOfPage }
+        .overlay(alignment: .top) {
+            ZStack { endOfPage }.motion(Motion.quick, value: state.isAtEndOfPage)
+        }
         .allowsHitTesting(false)
     }
 
@@ -239,6 +249,7 @@ private struct ZoomWindowMarks: View {
                 .padding(.vertical, 8)
                 .background(.regularMaterial, in: Capsule())
                 .padding(.top, 10)
+                .transition(.opacity)
         }
     }
 

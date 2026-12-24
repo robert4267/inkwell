@@ -28,7 +28,7 @@ struct ZoomWindowFrame: View {
         .accessibilityHidden(true)
     }
 
-    private var magnified: CGRect { model.camera.transform.toView(model.zoomWindow.geometry.rect) }
+    private var magnified: CGRect { model.camera.transform.toView(model.zoomWindow.shownRect) }
 
     private func isOnCorner(_ point: CGPoint) -> Bool {
         let corner = CGPoint(x: magnified.maxX, y: magnified.maxY)

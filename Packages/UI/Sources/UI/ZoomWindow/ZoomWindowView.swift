@@ -28,7 +28,16 @@ final class ZoomWindowView: UIView {
     static let mainMemoryLimit = 44 << 20
     static let fullMemoryLimit = 64 << 20
 
-    private static let glideDuration: TimeInterval = 0.2
+    /// How the picture gets to a new place.
+    enum Move {
+        case jump
+        /// Goes along with a finger. A glide that is under way goes on.
+        case follow
+        case glide
+    }
+
+    /// Quicker than the main canvas, because writing goes on right away.
+    private static let glideFrequency: CGFloat = 26
 
     let input: InputCoordinator
     private let model: EditorModel
@@ -38,8 +47,10 @@ final class ZoomWindowView: UIView {
 
     private var target = PageTransform.identity
     private var shown = PageTransform.identity
-    private var glideStart: (transform: PageTransform, time: TimeInterval)?
+    private var glide: CameraGlide?
     private var link: CADisplayLink?
+    /// When the current frame will be shown. Nil until the link has ticked.
+    private var frameTime: TimeInterval?
 
     /// Lower the main renderer's memory limit first.
     init(model: EditorModel) throws {
@@ -85,45 +96,52 @@ final class ZoomWindowView: UIView {
     // MARK: Moving
 
     /// Input uses the new place at once. Only the picture glides there.
-    func show(_ transform: PageTransform, animated: Bool) {
+    func show(_ transform: PageTransform, move: Move) {
         target = transform
         input.transform = transform
-        if animated, window != nil, transform.zoom == shown.zoom, !UIAccessibility.isReduceMotionEnabled {
-            glideStart = (shown, CACurrentMediaTime())
-            guard link == nil else { return }
-            let new = CADisplayLink(target: self, selector: #selector(glide))
-            new.add(to: .main, forMode: .common)
-            link = new
-        } else {
-            finishGlide()
+        switch move {
+        case .jump: finishGlide()
+        case .follow: if glide == nil { draw(target) }
+        case .glide: startGlide()
         }
+    }
+
+    private func startGlide() {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            finishGlide()
+            return
+        }
+        glide = CameraGlide(from: shown, to: target, at: frameTime ?? CACurrentMediaTime(), after: glide,
+                            frequency: Self.glideFrequency)
+        guard link == nil else { return }
+        let new = CADisplayLink(target: self, selector: #selector(step(_:)))
+        new.add(to: .main, forMode: .common)
+        link = new
     }
 
     func finishGlide() {
         link?.invalidate()
         link = nil
-        glideStart = nil
+        frameTime = nil
+        glide = nil
         draw(target)
     }
 
-    @objc private func glide() {
-        guard let glideStart else { return }
-        let time = min(max((CACurrentMediaTime() - glideStart.time) / Self.glideDuration, 0), 1)
-        guard time < 1 else {
+    @objc private func step(_ link: CADisplayLink) {
+        let time = link.targetTimestamp
+        frameTime = time
+        guard let glide, !glide.isAtRest(at: time) else {
             finishGlide()
             return
         }
-        let left = pow(1 - CGFloat(time), 3)
-        let from = glideStart.transform.origin
-        draw(PageTransform(zoom: target.zoom,
-                           origin: CGPoint(x: target.origin.x + (from.x - target.origin.x) * left,
-                                           y: target.origin.y + (from.y - target.origin.y) * left)))
+        draw(glide.applied(to: target, at: time))
     }
 
     private func draw(_ transform: PageTransform) {
         guard transform != shown else { return }
         shown = transform
         renderer.enqueueTransform(transform)
+        model.zoomWindow.pictureMoved(to: transform, in: self)
     }
 }
 

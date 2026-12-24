@@ -6,7 +6,12 @@ import UIKit
 public final class InkMetalView: UIView {
     public override class var layerClass: AnyClass { CAMetalLayer.self }
 
+    /// Refreshes without a change before the display link pauses. Waking it can cost a refresh, so
+    /// it stays awake through the short stops of writing and scrolling.
+    private static let patience = 12
+
     private let renderer: InkRenderer
+    private var quietRefreshes = 0
     private var link: CADisplayLink?
     private var needsFrame = false
     private var sentSize = CGSize.zero
@@ -16,6 +21,11 @@ public final class InkMetalView: UIView {
         self.renderer = renderer
         super.init(frame: .zero)
         isOpaque = true
+        // Seen for a moment before the first frame, and where the view has just grown.
+        backgroundColor = .secondarySystemBackground
+        // Until a frame of the new size arrives, the old one keeps its middle instead of being
+        // stretched. Set on the view, because a layer's own gravity names top and bottom the other way round.
+        contentMode = .top
         if let metalLayer = layer as? CAMetalLayer { renderer.attach(layer: metalLayer) }
 
         registerForTraitChanges([UITraitDisplayScale.self]) { (view: InkMetalView, _: UITraitCollection) in
@@ -35,10 +45,15 @@ public final class InkMetalView: UIView {
         fatalError("InkMetalView is created in code")
     }
 
-    /// Asks for one frame at the next display refresh.
+    /// Asks for one frame at the next display refresh, or at once when nothing has been drawn lately.
     public func setNeedsInkFrame() {
-        needsFrame = true
-        link?.isPaused = false
+        if let link, link.isPaused {
+            quietRefreshes = 0
+            link.isPaused = false
+            renderer.requestFrame()
+        } else {
+            needsFrame = true
+        }
     }
 
     public override func layoutSubviews() {
@@ -68,11 +83,14 @@ public final class InkMetalView: UIView {
         setNeedsInkFrame()
     }
 
-    /// Returns whether the link should keep running. One quiet refresh passes before it pauses,
-    /// so steady drawing never pays for a restart.
+    /// Returns whether the link should keep running.
     fileprivate func refresh() -> Bool {
-        guard needsFrame else { return false }
+        guard needsFrame else {
+            quietRefreshes += 1
+            return quietRefreshes < Self.patience
+        }
         needsFrame = false
+        quietRefreshes = 0
         renderer.requestFrame()
         return true
     }

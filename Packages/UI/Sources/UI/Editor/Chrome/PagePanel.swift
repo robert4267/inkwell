@@ -35,11 +35,13 @@ struct PagePanel: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
+        // The shadow belongs to the background alone, so scrolling the pages does not redraw it.
+        .background {
+            Rectangle().fill(.regularMaterial).shadow(color: .black.opacity(0.18), radius: 7)
+        }
         .contentShape(.rect)
         // Keeps the pencil from writing on the page behind the panel.
         .onTapGesture {}
-        .shadow(color: .black.opacity(0.18), radius: 7)
         .fullScreenCover(isPresented: $showsOverview) { PageOverview(model: model) }
     }
 
@@ -109,6 +111,7 @@ struct PageGrid: View {
     }
 
     var body: some View {
+        let pages = pages
         ScrollViewReader { scroll in
             ScrollView {
                 if pages.isEmpty {
@@ -119,6 +122,11 @@ struct PageGrid: View {
                     ForEach(pages) { cell($0) }
                 }
                 .padding(12)
+                .motion(Motion.standard, value: pages.map(\.id))
+            }
+            // Keeps up with page turns, scrolling no further than needed.
+            .onChange(of: model.page.id) { _, id in
+                Motion.perform(Motion.standard) { scroll.scrollTo(id) }
             }
             .onAppear { scroll.scrollTo(model.page.id, anchor: .center) }
         }
@@ -143,7 +151,10 @@ struct PageGrid: View {
         return VStack(spacing: 5) {
             PageThumbnail(model: model, page: page, pixels: 400)
                 .overlay {
-                    if isCurrent { RoundedRectangle(cornerRadius: 4).stroke(ChromeColor.accent, lineWidth: 3) }
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(ChromeColor.accent, lineWidth: 3)
+                        .opacity(isCurrent ? 1 : 0)
+                        .motion(Motion.quick, value: isCurrent)
                 }
                 .overlay(alignment: .topTrailing) {
                     if isMarked { ChromeIcon.bookmarked.image.foregroundStyle(.red).padding(.trailing, 6) }
@@ -195,7 +206,7 @@ struct PageGrid: View {
         guard let raw = text.flatMap(UUID.init(uuidString:)), raw != target.rawValue,
               model.document.index(of: PageID(raw)) != nil,
               let index = model.document.index(of: target) else { return false }
-        withAnimation { model.movePage(PageID(raw), to: index) }
+        model.movePage(PageID(raw), to: index)
         return true
     }
 }
@@ -210,7 +221,10 @@ struct PageThumbnail: View {
         Rectangle()
             .fill(page.paper.background.chromeColor)
             .aspectRatio(page.size.width / page.size.height, contentMode: .fit)
-            .overlay { if let image { Image(uiImage: image).resizable() } }
+            .overlay {
+                ZStack { if let image { Image(uiImage: image).resizable().transition(.opacity) } }
+                    .motion(Motion.quick, value: image == nil)
+            }
             .clipShape(.rect(cornerRadius: 4))
             .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1) }
             .task(id: page) {

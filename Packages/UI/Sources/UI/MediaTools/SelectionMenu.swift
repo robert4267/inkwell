@@ -2,7 +2,8 @@ import CoreContracts
 import CoreGraphics
 import SwiftUI
 
-/// Keeps the menu next to the selection. Only this small view follows the camera.
+/// Keeps the menu next to the selection. Only this small view follows the camera. The menu fades
+/// where it is and comes back where the selection lands, and never slides across the page.
 struct SelectionMenuLayer: View {
     let model: EditorModel
     @State private var size = CGSize(width: 320, height: 52)
@@ -16,6 +17,8 @@ struct SelectionMenuLayer: View {
                     .fixedSize()
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                     .position(MenuPlacement.center(for: size, near: quad.bounds, in: space.size))
+                    .id(MenuKey(selection))
+                    .transition(.quietFade)
             }
         }
         .onChange(of: model.selection?.items) { model.media.hidesMenu = false }
@@ -24,6 +27,20 @@ struct SelectionMenuLayer: View {
 
     private var isVisible: Bool {
         !model.isTransformingSelection && !model.media.hidesMenu && model.media.cropping == nil
+    }
+}
+
+/// Tells one selection from the next. Cheap, because it is compared in every frame of a pinch.
+private struct MenuKey: Hashable {
+    let item: ItemID?
+    let stroke: StrokeID?
+    let itemCount: Int
+
+    init(_ selection: PageSelection) {
+        item = selection.items.first
+        // Folding a note changes the ink that counts as selected, but not what is selected.
+        stroke = selection.items.isEmpty ? selection.strokes.first : nil
+        itemCount = selection.items.count
     }
 }
 

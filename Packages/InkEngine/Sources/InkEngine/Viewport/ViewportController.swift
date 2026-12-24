@@ -26,6 +26,16 @@ public protocol ViewportDelegate: AnyObject {
     func viewport(_ viewport: ViewportController, didTurn turn: PageTurn)
     /// The last page was pulled far enough. If the new page exists on return, the pull turns to it.
     func viewportDidRequestPage(_ viewport: ViewportController)
+    /// Returns when the canvas shows the page turned to in full. Until then its picture covers the
+    /// canvas, so give up after about half a second.
+    func viewportCanvasIsReady(_ viewport: ViewportController) async
+}
+
+extension ViewportDelegate {
+    /// Long enough for most pages.
+    public func viewportCanvasIsReady(_ viewport: ViewportController) async {
+        try? await Task.sleep(for: .milliseconds(150))
+    }
 }
 
 /// Zooming, scrolling and page turning. The Metal view never moves: a hidden scroll view
@@ -44,7 +54,7 @@ public final class ViewportController: NSObject {
     /// Whether pulling past the last page offers to add one.
     public var offersNewPage = true
 
-    /// The transform reported last.
+    /// Where the page is shown now. While the clock ticks, the delegate hears of it once per refresh.
     public private(set) var transform = PageTransform.identity
 
     /// View points per page point.
@@ -53,13 +63,6 @@ public final class ViewportController: NSObject {
     public var zoomReadout: CGFloat { geometry.isReady ? transform.zoom / geometry.fitWidthZoom : 1 }
     public var fitPageZoom: CGFloat { geometry.isReady ? geometry.fitPageZoom : 1 }
     public var fitWidthZoom: CGFloat { geometry.isReady ? geometry.fitWidthZoom : 1 }
-
-    /// Moves the reported transform smoothly to where the scroll view already is.
-    private struct Glide {
-        let from: PageTransform
-        let start: TimeInterval
-        let spring = Spring(displacement: 1, velocity: 0)
-    }
 
     private struct Turn {
         enum Phase {
@@ -90,27 +93,31 @@ public final class ViewportController: NSObject {
     }
 
     private static let pageGap: CGFloat = 24
+    private static let turnFrequency: CGFloat = 16
     private static let revealMargin: CGFloat = 24
-    /// How long the picture covers the first frames of the new page.
-    private static let pictureHold: Duration = .milliseconds(150)
     private static let maximumPictureSide: CGFloat = 4096
 
     private let scrollView = UIScrollView()
     private let content = UIView()
     private let overlay = TurnOverlay(frame: .zero)
-    private lazy var clock = AnimationClock { [weak self] time in self?.tick(at: time) ?? false }
+    private lazy var clock = AnimationClock { [weak self] in self?.tick() ?? false }
     private lazy var haptics = UIImpactFeedbackGenerator(style: .medium, view: overlay)
     private weak var input: InputCoordinator?
 
     private var geometry = ViewportGeometry()
-    private var glide: Glide?
+    /// Carries the shown transform to where the scroll view already is.
+    private var glide: CameraGlide?
+    /// The transform the delegate has.
+    private var delivered = PageTransform.identity
+    /// Middle of the fingers of the current pinch, in the view.
+    private var pinchCenter = CGPoint.zero
     private var turn: Turn?
     /// Ignores the scroll view's callbacks while its values are being set.
     private var isPlacing = false
     private var fingersAllowed = true
     private var cooldown: Task<Void, Never>?
     private var pictureTask: Task<Void, Never>?
-    private var pictureRemoval: Task<Void, Never>?
+    private var coverRemoval: Task<Void, Never>?
 
     public init(turnAxis: PageTurnAxis = .horizontal) {
         self.turnAxis = turnAxis
@@ -143,6 +150,7 @@ public final class ViewportController: NSObject {
     /// Shows the top of a page the user did not turn to. Keeps the zoom relative to the width.
     public func showPage(size: CGSize) {
         dropTurn()
+        removeCover()
         let old = geometry
         let oldZoom = scrollView.zoomScale
         geometry.pageSize = size
@@ -154,7 +162,8 @@ public final class ViewportController: NSObject {
         report(jump: true)
     }
 
-    /// Call from the host view's `layoutSubviews`.
+    /// Call from the host view's `layoutSubviews`. A page that has to change its size glides there,
+    /// from where it is seen when the view grows or shrinks evenly to the left and right.
     public func layout(in size: CGSize) {
         guard size != geometry.viewSize else { return }
         finishTurn()
@@ -167,6 +176,8 @@ public final class ViewportController: NSObject {
         overlay.frame = scrollView.frame
         isPlacing = false
         guard geometry.isReady else { return }
+        let shown = PageTransform(zoom: transform.zoom, origin: CGPoint(
+            x: transform.origin.x + (size.width - old.viewSize.width) / 2, y: transform.origin.y))
         if !old.isReady || old.fitsPage(at: oldZoom) {
             let zoom = geometry.fitPageZoom
             place(zoom: zoom, offset: geometry.offsetLimits(at: zoom).low)
@@ -175,7 +186,14 @@ public final class ViewportController: NSObject {
             place(zoom: zoom, offset: geometry.offset(placing: center, at: geometry.visibleCenter,
                                                       zoom: zoom))
         }
-        report(jump: true)
+        guard old.isReady, glide != nil || abs(scrollView.zoomScale / oldZoom - 1) > 0.001,
+              !UIAccessibility.isReduceMotionEnabled else {
+            report(jump: true)
+            return
+        }
+        startGlide(from: shown, to: settledTransform)
+        // At once, because the canvas already has its new size.
+        report(now: true)
     }
 
     /// Space covered at the bottom. The page keeps its zoom and can scroll clear of it.
@@ -233,7 +251,7 @@ public final class ViewportController: NSObject {
         let from = transform
         place(zoom: zoom, offset: offset)
         if animated, !UIAccessibility.isReduceMotionEnabled {
-            startGlide(from: from)
+            startGlide(from: from, to: settledTransform)
             report()
         } else {
             report(jump: true)
@@ -247,16 +265,20 @@ public final class ViewportController: NSObject {
 
     var isMoving: Bool { isGesturing || scrollView.isDecelerating || turn != nil || glide != nil }
 
-    /// Freezes the page, so nothing moves under the pencil.
+    /// Freezes the page where it is seen, so nothing moves under the pencil.
     func pencilDidLand() {
         cooldown?.cancel()
         let wasMoving = isMoving
         setFingersAllowed(false)
-        removePicture()
-        guard wasMoving, geometry.isReady else { return }
+        guard wasMoving, geometry.isReady else {
+            removeCover()
+            return
+        }
         finishTurn()
-        removePicture()
-        place(zoom: geometry.clampedZoom(scrollView.zoomScale), offset: scrollView.contentOffset)
+        removeCover()
+        let center = geometry.visibleCenter
+        let zoom = geometry.clampedZoom(transform.zoom)
+        place(zoom: zoom, offset: geometry.offset(placing: transform.toPage(center), at: center, zoom: zoom))
         report(jump: true)
     }
 
@@ -274,11 +296,11 @@ public final class ViewportController: NSObject {
         scrollView.panGestureRecognizer.minimumNumberOfTouches = input?.fingerActs == true ? 2 : 1
     }
 
-    /// Double tap: fit the page, or go closer to the tapped point.
+    /// Double tap: show the whole page, or go closer to the tapped point.
     func toggleZoom(at point: CGPoint) {
         guard geometry.isReady else { return }
         let fit = geometry.fitPageZoom
-        setZoom(transform.zoom > fit * 1.05 ? fit : fit * 2, around: point)
+        setZoom(transform.zoom > fit * 1.05 ? fit : geometry.closerZoom, around: point)
     }
 
     // MARK: Scroll view
@@ -298,6 +320,8 @@ public final class ViewportController: NSObject {
             recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             if recognizer.isEnabled != fingersAllowed { recognizer.isEnabled = fingersAllowed }
         }
+        // Adding the same target again has no effect.
+        scrollView.pinchGestureRecognizer?.addTarget(self, action: #selector(pinched(_:)))
     }
 
     /// Disabling also cancels a scroll in progress, and fingers already down when the
@@ -354,7 +378,10 @@ public final class ViewportController: NSObject {
         return geometry.transform(offset: offset, zoom: zoom)
     }
 
-    private func report(jump: Bool = false, at time: TimeInterval = CACurrentMediaTime()) {
+    /// Works out what to show. A jump ends a glide. While the clock ticks, the delegate only hears
+    /// from it: a pinch changes offset and zoom one after the other, and more than one frame per
+    /// refresh piles up in front of the display.
+    private func report(jump: Bool = false, now: Bool = false) {
         guard !isPlacing, geometry.isReady else { return }
         let target = settledTransform
         if jump {
@@ -362,36 +389,84 @@ public final class ViewportController: NSObject {
         } else if glide == nil, turn == nil, !isPinching, target.zoom != transform.zoom {
             // The scroll view animates its return from past the zoom limits in Core Animation
             // and only reports the end, so the way there is made up here.
-            startGlide(from: transform)
+            startGlide(from: transform, to: target)
         }
-        var new = target
-        if let glide {
-            new = target.mixed(with: glide.from, glide.spring.value(at: time - glide.start))
-        }
+        let settled = glide?.applied(to: target, at: clock.now) ?? target
         let shift = turnShift
-        new = PageTransform(zoom: new.zoom,
-                            origin: CGPoint(x: new.origin.x + shift.dx, y: new.origin.y + shift.dy))
-        placeOverlay(over: new)
-        guard new != transform else { return }
-        transform = new
-        delegate?.viewport(self, didChange: new)
+        transform = PageTransform(zoom: settled.zoom, origin: CGPoint(x: settled.origin.x + shift.dx,
+                                                                      y: settled.origin.y + shift.dy))
+        if jump || now || !clock.isTicking { deliver() }
     }
 
-    private func startGlide(from start: PageTransform) {
-        glide = Glide(from: start, start: CACurrentMediaTime())
+    private func deliver() {
+        placeOverlay()
+        guard transform != delivered else { return }
+        delivered = transform
+        delegate?.viewport(self, didChange: transform)
+    }
+
+    private func startGlide(from shown: PageTransform, to target: PageTransform) {
+        glide = CameraGlide(from: shown, to: target, at: clock.now, after: glide)
         clock.start()
     }
 
-    private func tick(at time: TimeInterval) -> Bool {
-        if let current = glide,
-           current.spring.isAtRest(at: time - current.start, tolerance: 0.0005) {
-            glide = nil
-            report(jump: true, at: time)
+    private func tick() -> Bool {
+        if glide?.isAtRest(at: clock.now) == true { report(jump: true) }
+        advanceTurn()
+        report(now: true)
+        if let turn, case .settling = turn.phase { return true }
+        return glide != nil || isPinching
+    }
+
+    // MARK: Pinching
+
+    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+        guard geometry.isReady else { return }
+        switch pinch.state {
+        case .began:
+            pinchCenter = pinch.location(in: pinch.view)
+            leaveTurn()
+            clock.start()
+        case .changed:
+            // With one finger left this would be that finger.
+            if pinch.numberOfTouches > 1 { pinchCenter = pinch.location(in: pinch.view) }
+        case .ended:
+            coast(rate: PinchRules.rate(velocity: pinch.velocity, scale: pinch.scale))
+        default:
+            break
         }
-        advanceTurn(at: time)
-        report(at: time)
-        guard let turn, case .settling = turn.phase else { return glide != nil }
-        return true
+    }
+
+    /// A pinch that starts out as a drag has usually begun to pull at the page's edge.
+    private func leaveTurn() {
+        guard turn != nil else { return }
+        finishTurn()
+        report()
+    }
+
+    /// Lets a zoom that was still moving run out. The scroll view would stop it dead.
+    private func coast(rate: CGFloat) {
+        let zoom = scrollView.zoomScale
+        let range = geometry.zoomRange
+        // Past the limits the scroll view brings the page back.
+        guard turn == nil, !UIAccessibility.isReduceMotionEnabled,
+              zoom > range.lowerBound * 1.0005, zoom < range.upperBound * 0.9995 else { return }
+        let target = PinchRules.restingZoom(from: zoom, rate: rate, in: geometry)
+        guard abs(target / zoom - 1) > 0.001 else { return }
+
+        // Placing the page ends the scroll view's own deceleration, so its speed goes along.
+        let pan = scrollView.panGestureRecognizer
+        let hasLetGo = pan.state == .ended && !scrollView.isDragging
+        let push: CGPoint = hasLetGo ? pan.velocity(in: pan.view) : .zero
+        let point = transform.toPage(pinchCenter)
+        let speed = CameraGlide.Speed(zoom: zoom * rate, x: push.x - point.x * zoom * rate,
+                                      y: push.y - point.y * zoom * rate)
+        let end = CGPoint(x: pinchCenter.x + push.x / CameraGlide.frequency,
+                          y: pinchCenter.y + push.y / CameraGlide.frequency)
+        place(zoom: target, offset: geometry.offset(placing: point, at: end, zoom: target))
+        glide = CameraGlide(from: transform, to: settledTransform, speed: speed, at: clock.now)
+        clock.start()
+        report()
     }
 
     // MARK: Page turns
@@ -438,17 +513,22 @@ public final class ViewportController: NSObject {
     }
 
     private func followFinger(_ travel: CGVector) {
-        // A new drag does not wait for the previous turn to come to rest.
-        if turn?.isCommitted == true { completeTurn() }
         let towardsNext = turnAxis == .horizontal ? -travel.dx : -travel.dy
         guard var current = turn else {
             startTurn(travel: travel, towardsNext: towardsNext)
             return
         }
         let pull = current.direction == .next ? towardsNext : -towardsNext
-        if case .settling = current.phase {
+        switch current.phase {
+        case .dragging:
+            break
+        case .settling:
+            // The finger takes hold of the pages where they are.
             current.phase = .dragging
             current.base = current.distance - pull
+        case .fading:
+            completeTurn()
+            return
         }
         let wasReady = current.distance >= PageTurnRules.addDistance
         current.distance = current.base + pull
@@ -457,10 +537,35 @@ public final class ViewportController: NSObject {
         }
         guard current.distance > 0 else {
             dropTurn()
+            // The scroll view followed the finger too, which the turn has hidden so far.
+            place(zoom: scrollView.zoomScale, offset: scrollView.contentOffset)
             report()
             return
         }
         turn = current
+        if current.page != nil, current.distance >= turnSpan {
+            passPage(pull: pull)
+        } else {
+            report()
+        }
+    }
+
+    /// The finger pulled a whole page past, which happens in quick succession. It goes straight on
+    /// to the page after that, or scrolls when there is more of this one to see.
+    private func passPage(pull: CGFloat) {
+        guard let passed = turn else { return }
+        let excess = passed.distance - turnSpan
+        completeTurn()
+        let zoom = scrollView.zoomScale
+        let limits = geometry.offsetLimits(at: zoom)
+        let room = turnAxis == .horizontal ? limits.high.x - limits.low.x : limits.high.y - limits.low.y
+        if room > 0.5 {
+            let step = vector(passed.direction == .next ? excess : -excess)
+            place(zoom: zoom, offset: CGPoint(x: scrollView.contentOffset.x + step.dx,
+                                              y: scrollView.contentOffset.y + step.dy))
+        } else if let page = delegate?.viewport(self, neighbourAt: passed.direction) {
+            startTurn(passed.direction, to: page, distance: excess, base: excess - pull)
+        }
         report()
     }
 
@@ -481,23 +586,25 @@ public final class ViewportController: NSObject {
 
     private func startTurn(_ direction: PageTurn, to page: NeighbourPage?, distance: CGFloat,
                            base: CGFloat) {
-        removePicture()
-        glide = nil
         let zoom = scrollView.zoomScale
         let offset = geometry.clampedOffset(scrollView.contentOffset, zoom: zoom)
         let landing = geometry.landing(on: page?.size ?? geometry.pageSize, turn: direction,
                                        axis: turnAxis, zoom: zoom, offset: offset)
         turn = Turn(direction: direction, page: page, landingZoom: landing.zoom,
                     landingOffset: landing.offset, distance: distance, base: base)
+        pictureTask?.cancel()
         guard let page else { return }
-        overlay.showPage(paper: page.paper)
+        let picture = overlay.showPage(paper: page.paper)
         let scale = min(landing.zoom * max(overlay.traitCollection.displayScale, 1),
                         Self.maximumPictureSide / max(page.size.width, page.size.height))
         pictureTask = Task { [weak self] in
             guard let self,
                   let image = await self.delegate?.viewport(self, pictureOf: direction, scale: scale),
                   !Task.isCancelled else { return }
-            self.overlay.setPicture(image)
+            // Otherwise the main thread unpacks it in the middle of the turn.
+            let prepared = await image.byPreparingForDisplay() ?? image
+            guard !Task.isCancelled else { return }
+            self.overlay.fill(picture, with: prepared)
         }
     }
 
@@ -515,8 +622,9 @@ public final class ViewportController: NSObject {
             guard turn != nil else { return }
             if let page = delegate?.viewport(self, neighbourAt: .next) {
                 let shown = PageTurnRules.resisted(current.distance, extent: turnExtent)
+                let share = PageTurnRules.resistedShare(at: current.distance, extent: turnExtent)
                 startTurn(.next, to: page, distance: shown, base: 0)
-                settleTurn(commits: true, velocity: 0)
+                settleTurn(commits: true, velocity: velocity * share)
                 return
             }
         }
@@ -540,22 +648,25 @@ public final class ViewportController: NSObject {
             }
             return
         }
-        let spring = commits
-            ? Spring(displacement: turnSpan - current.distance, velocity: -velocity)
-            : Spring(displacement: current.distance, velocity: velocity)
-        current.phase = .settling(spring, start: CACurrentMediaTime(), commits: commits)
+        let left = commits ? max(0, turnSpan - current.distance) : current.distance
+        // Any faster towards the resting place and the page would shoot past it.
+        let spring = Spring(displacement: left,
+                            velocity: max(commits ? -velocity : velocity, -left * Self.turnFrequency),
+                            frequency: Self.turnFrequency)
+        current.phase = .settling(spring, start: clock.now, commits: commits)
         turn = current
         clock.start()
         report()
     }
 
-    private func advanceTurn(at time: TimeInterval) {
+    private func advanceTurn() {
+        let time = clock.now
         guard var current = turn,
               case .settling(let spring, let start, let commits) = current.phase else { return }
         let left = spring.value(at: time - start)
         current.distance = commits ? turnSpan - left : max(0, left)
         turn = current
-        guard spring.isAtRest(at: time - start, tolerance: 1) else { return }
+        guard spring.isAtRest(at: time - start, tolerance: 0.5) else { return }
         if commits {
             completeTurn()
         } else {
@@ -566,26 +677,47 @@ public final class ViewportController: NSObject {
         }
     }
 
+    /// The new page becomes the current one. If it was still on its way, it goes on from there.
     private func completeTurn() {
         guard let current = turn, let page = current.page else { return }
         turn = nil
         geometry.pageSize = page.size
         place(zoom: current.landingZoom, offset: current.landingOffset)
+        overlay.keepPageAsCover()
         delegate?.viewport(self, didTurn: current.direction)
-        report(jump: true)
-        pictureRemoval = Task { [weak self] in
-            try? await Task.sleep(for: Self.pictureHold)
+
+        let left = turnSpan - current.distance
+        if case .settling(let spring, let start, _) = current.phase, left > 1 {
+            let sign: CGFloat = current.direction == .next ? 1 : -1
+            let away = vector(left * sign)
+            let speed = vector(spring.velocity(at: clock.now - start) * sign)
+            let target = settledTransform
+            let shown = PageTransform(zoom: target.zoom, origin: CGPoint(x: target.origin.x + away.dx,
+                                                                         y: target.origin.y + away.dy))
+            glide = CameraGlide(from: shown, to: target, speed: .init(x: speed.dx, y: speed.dy), at: clock.now)
+            clock.start()
+            report(now: true)
+        } else {
+            report(jump: true)
+        }
+
+        coverRemoval?.cancel()
+        coverRemoval = Task { [weak self] in
+            guard let self else { return }
+            await self.delegate?.viewportCanvasIsReady(self)
             guard !Task.isCancelled else { return }
-            self?.removePicture()
+            self.overlay.fadeCover()
         }
     }
 
     private func cancelTurn() {
         guard turn != nil else { return }
+        let shown = transform
         dropTurn()
         if !scrollView.isDragging {
             place(zoom: geometry.clampedZoom(scrollView.zoomScale), offset: scrollView.contentOffset)
         }
+        if !UIAccessibility.isReduceMotionEnabled { startGlide(from: shown, to: settledTransform) }
         report()
     }
 
@@ -596,21 +728,18 @@ public final class ViewportController: NSObject {
 
     private func dropTurn() {
         turn = nil
-        removePicture()
-    }
-
-    private func removePicture() {
-        pictureRemoval?.cancel()
         pictureTask?.cancel()
-        overlay.clear()
+        overlay.removePage()
     }
 
-    private func placeOverlay(over current: PageTransform) {
-        guard let turn else {
-            // After a turn the picture still covers the page it shows.
-            overlay.placePage(current.toView(CGRect(origin: .zero, size: geometry.pageSize)))
-            return
-        }
+    private func removeCover() {
+        coverRemoval?.cancel()
+        overlay.removeCover()
+    }
+
+    private func placeOverlay() {
+        overlay.placeCover(transform.toView(CGRect(origin: .zero, size: geometry.pageSize)))
+        guard let turn else { return }
         guard let page = turn.page else {
             overlay.showHint(progress: turn.distance / PageTurnRules.addDistance, axis: turnAxis,
                              visible: CGSize(width: geometry.viewSize.width,

@@ -7,7 +7,7 @@ enum ToolKind: String, CaseIterable, Sendable {
 }
 
 /// Quick choices of one pen: three thicknesses and a row of colours.
-struct PenPreset: Equatable, Sendable {
+struct PenPreset: Equatable, Sendable, Codable {
     var style: InkStyle
     var widths: [Float]
     var colors: [InkColor]
@@ -19,7 +19,7 @@ struct PenPreset: Equatable, Sendable {
     }
 }
 
-struct ShapeSettings: Equatable, Sendable {
+struct ShapeSettings: Equatable, Sendable, Codable {
     var kind = ShapeItem.Kind.rectangle
     var color = InkColor.black
     var width: CGFloat = 1.5
@@ -27,8 +27,8 @@ struct ShapeSettings: Equatable, Sendable {
     var fill: InkColor?
 }
 
-struct LaserSettings: Equatable, Sendable {
-    enum Mode: Sendable { case dot, line }
+struct LaserSettings: Equatable, Sendable, Codable {
+    enum Mode: Sendable, Codable { case dot, line }
     var mode = Mode.line
     var color = InkColor(red: 1, green: 0.2, blue: 0.2)
 }
@@ -44,7 +44,11 @@ enum ToolAction: Equatable, Sendable {
     case setPenColor(InkColor)
     /// Adds a colour to the quick row when it is new, and uses it.
     case addPenColor(InkColor)
+    /// Changes a colour of the quick row and uses it.
+    case replacePenColor(slot: Int, InkColor)
     case removePenColor(InkColor)
+    /// Moves a quick colour to another place in its row.
+    case movePenColor(from: Int, to: Int)
     case setEraser(EraserSettings)
     case toggleEraser
     /// An eraser drag finished. Returns to the previous tool when the eraser is set to do so.
@@ -133,11 +137,22 @@ struct ToolState: Equatable, Sendable {
                 }
                 $0.style = $0.style.with(color: color)
             }
+        case .replacePenColor(let slot, let color):
+            changePen(pen) {
+                guard $0.colors.indices.contains(slot) else { return }
+                if !$0.colors.contains(color) { $0.colors[slot] = color }
+                $0.style = $0.style.with(color: color)
+            }
         case .removePenColor(let color):
             changePen(pen) {
                 guard $0.colors.count > 1 else { return }
                 $0.colors.removeAll { $0 == color }
                 if $0.style.color == color { $0.style = $0.style.with(color: $0.colors[0]) }
+            }
+        case .movePenColor(let from, let to):
+            changePen(pen) {
+                guard $0.colors.indices.contains(from), $0.colors.indices.contains(to) else { return }
+                $0.colors.insert($0.colors.remove(at: from), at: to)
             }
         case .setEraser(let settings): eraser = settings
         case .toggleEraser: switchTo(kind == .eraser ? previousKind : .eraser)
@@ -185,6 +200,42 @@ struct ToolState: Equatable, Sendable {
         .highlighter: PenPreset(.highlighter, widths: [9, 14, 20], colors: markerColors),
         .tape: PenPreset(.tape, widths: [14, 20, 30], colors: markerColors),
     ]
+}
+
+/// What is remembered between launches: the settings of every tool, but not the tool in hand.
+extension ToolState: Codable {
+    enum CodingKeys: CodingKey {
+        case pen, isShapePen, pens, eraser, lasso, text, shape, noteColor, laser
+        case drawAndHold, scribbleToErase, circleToLasso, fingerDraws, straightHighlighter, straightTape
+    }
+
+    /// Settings that are missing or unreadable keep their defaults.
+    init(from decoder: any Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        func read<Value: Decodable>(_ key: CodingKeys, _ value: inout Value) {
+            if let found = try? saved.decode(Value.self, forKey: key) { value = found }
+        }
+        self.init()
+        read(.pen, &pen)
+        read(.isShapePen, &isShapePen)
+        var savedPens: [InkTool: PenPreset] = [:]
+        read(.pens, &savedPens)
+        for (tool, preset) in savedPens where !preset.colors.isEmpty && !preset.widths.isEmpty {
+            pens[tool] = preset
+        }
+        read(.eraser, &eraser)
+        read(.lasso, &lasso)
+        read(.text, &text)
+        read(.shape, &shape)
+        read(.noteColor, &noteColor)
+        read(.laser, &laser)
+        read(.drawAndHold, &drawAndHold)
+        read(.scribbleToErase, &scribbleToErase)
+        read(.circleToLasso, &circleToLasso)
+        read(.fingerDraws, &fingerDraws)
+        read(.straightHighlighter, &straightHighlighter)
+        read(.straightTape, &straightTape)
+    }
 }
 
 extension InkStyle {

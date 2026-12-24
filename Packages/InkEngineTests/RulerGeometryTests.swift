@@ -52,6 +52,8 @@ final class RulerGeometryTests: XCTestCase {
         XCTAssertEqual(RulerAngle.snapped(1 * degree), 0, accuracy: 0.0001)
         XCTAssertEqual(RulerAngle.snapped(361 * degree), 360 * degree, accuracy: 0.0001)
         XCTAssertEqual(RulerAngle.snapped(50 * degree), 50 * degree, accuracy: 0.0001)
+        XCTAssertEqual(RulerAngle.snapped(47.51 * degree), 45.02 * degree, accuracy: 0.0001, "lets go without a step")
+        XCTAssertEqual(RulerAngle.snapped(41 * degree), 42 * degree, accuracy: 0.0001)
     }
 
     func testTypedAngles() throws {

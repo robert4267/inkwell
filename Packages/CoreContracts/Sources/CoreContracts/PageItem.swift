@@ -93,16 +93,42 @@ public struct TextStyle: Hashable, Sendable, Codable {
     }
 }
 
-/// One style covers the whole box.
+/// Part of a text that looks different from its box. Font, size and line height stay those of the box.
+public struct TextSpan: Hashable, Sendable, Codable {
+    /// In UTF-16 units, like `NSRange`.
+    public let start: Int
+    public let length: Int
+    /// These replace the box's own settings, also when false.
+    public let isBold: Bool
+    public let isItalic: Bool
+    public let isUnderlined: Bool
+    /// Nil is the colour of the box.
+    public let color: InkColor?
+
+    public init(start: Int, length: Int, isBold: Bool, isItalic: Bool, isUnderlined: Bool, color: InkColor? = nil) {
+        self.start = start
+        self.length = length
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.isUnderlined = isUnderlined
+        self.color = color
+    }
+}
+
+/// `style` covers the whole box, except where a span says otherwise.
+/// List items are paragraphs that start with a marker, such as "\u{2022} ", "1. " or "\u{25CB} ", kept in the text.
 public struct TextBox: Hashable, Sendable, Codable {
     public let text: String
     public let style: TextStyle
     public let link: ItemLink?
+    /// Sorted, within the text, and never overlapping.
+    public let spans: [TextSpan]
 
-    public init(text: String, style: TextStyle = TextStyle(), link: ItemLink? = nil) {
+    public init(text: String, style: TextStyle = TextStyle(), link: ItemLink? = nil, spans: [TextSpan] = []) {
         self.text = text
         self.style = style
         self.link = link
+        self.spans = spans
     }
 }
 

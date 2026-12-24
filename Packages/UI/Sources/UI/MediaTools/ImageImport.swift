@@ -91,23 +91,22 @@ enum MediaTransfer {
     /// `point` is in page space. Nil uses the middle of the view.
     static func insert(_ providers: [NSItemProvider], into model: EditorModel, at point: CGPoint? = nil) {
         Task {
-            var place = point
+            var batch = PlacedBatch(at: point ?? model.visibleCenter)
             for provider in providers {
                 if let type = [UTType.image, .pdf].first(where: {
                     provider.hasItemConformingToTypeIdentifier($0.identifier)
                 }) {
                     if let data = await load(type, from: provider), let asset = await ImageImport.prepare(data) {
-                        model.insert(asset, at: place)
+                        batch.add(model.insert(asset, at: batch.place))
                     } else {
                         model.media.problem = "This picture could not be read."
                     }
                 } else if let data = await load(.utf8PlainText, from: provider),
                           let text = String(data: data, encoding: .utf8) {
-                    model.insert(text: text, at: place)
+                    batch.add(model.insert(text: text, at: batch.place))
                 }
-                // Several pictures at once fan out a little.
-                place = place.map { CGPoint(x: $0.x + 16, y: $0.y + 16) }
             }
+            batch.finish(in: model)
         }
     }
 

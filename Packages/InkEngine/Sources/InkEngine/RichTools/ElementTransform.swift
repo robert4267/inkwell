@@ -107,13 +107,13 @@ extension TextBox {
         style.padding *= scale
         style.borderWidth *= scale
         style.cornerRadius *= scale
-        return TextBox(text: text, style: style, link: link)
+        return TextBox(text: text, style: style, link: link, spans: spans)
     }
 
     func recolored(_ color: InkColor) -> TextBox {
         var style = self.style
         style.color = color
-        return TextBox(text: text, style: style, link: link)
+        return TextBox(text: text, style: style, link: link, spans: spans)
     }
 }
 

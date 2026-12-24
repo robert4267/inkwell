@@ -111,7 +111,7 @@ struct FloatingLayout: Equatable, Sendable {
     }
 }
 
-/// The squeeze palette: tools on the outer ring, colours on the inner one.
+/// The squeeze palette: tools over the top of the outer ring, thicknesses at its bottom, colours on the inner ring.
 enum PaletteLayout {
     static let innerRadius: CGFloat = 58
     static let outerRadius: CGFloat = 106
@@ -122,6 +122,22 @@ enum PaletteLayout {
         (0..<count).map { i in
             let angle = CGFloat(i) / CGFloat(count) * 2 * .pi - .pi / 2
             return CGSize(width: cos(angle) * radius, height: sin(angle) * radius)
+        }
+    }
+
+    /// Twelve places on the outer ring: up to nine tools and three thicknesses.
+    private static let step = CGFloat.pi / 6
+
+    /// From left to right, centred at the top.
+    static func toolOffsets(count: Int) -> [CGSize] { arc(count: count, middle: -.pi / 2, step: step) }
+
+    /// From left to right, centred at the bottom.
+    static func widthOffsets(count: Int) -> [CGSize] { arc(count: count, middle: .pi / 2, step: -step) }
+
+    private static func arc(count: Int, middle: CGFloat, step: CGFloat) -> [CGSize] {
+        (0..<count).map { i in
+            let angle = middle + (CGFloat(i) - CGFloat(count - 1) / 2) * step
+            return CGSize(width: cos(angle) * outerRadius, height: sin(angle) * outerRadius)
         }
     }
 

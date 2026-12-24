@@ -69,10 +69,15 @@ enum RulerAngle {
 
     static func radians(_ degrees: CGFloat) -> CGFloat { -degrees * .pi / 180 }
 
+    /// Holds on to multiples of `snap`. Past `snapReach` the angle catches up over the same distance
+    /// again, because a sudden step of a few degrees moves the ends of the ruler a long way.
     static func snapped(_ radians: CGFloat) -> CGFloat {
         let degrees = radians * 180 / .pi
         let nearest = (degrees / snap).rounded() * snap
-        return abs(degrees - nearest) <= snapReach ? nearest * .pi / 180 : radians
+        let away = degrees - nearest
+        guard abs(away) < snapReach * 2 else { return radians }
+        let shown = max(0, abs(away) - snapReach) * 2
+        return (nearest + (away < 0 ? -shown : shown)) * .pi / 180
     }
 
     static func text(_ radians: CGFloat) -> String {

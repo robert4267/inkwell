@@ -17,11 +17,12 @@ struct TimerPanel: View {
         VStack(spacing: 10) {
             header
             face
-            if clock.mode == .countdown { presets }
+            if clock.mode == .countdown { presets.transition(.opacity) }
             buttons
         }
         .padding(12)
         .frame(width: 264)
+        .motion(Motion.standard, value: clock.mode)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16)
@@ -64,6 +65,8 @@ struct TimerPanel: View {
                     .font(.system(size: 42, weight: .light).monospacedDigit())
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
+                    // The digits change on their own and must not blur into each other.
+                    .contentTransition(.identity)
             }
             .foregroundStyle(hasEnded ? Color.red : Color.primary)
             .frame(maxWidth: .infinity)
@@ -82,6 +85,7 @@ struct TimerPanel: View {
                         .font(.system(size: 15, weight: isChosen ? .semibold : .regular))
                         .frame(width: 36, height: 32)
                         .background(isChosen ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
+                        .motion(Motion.quick, value: isChosen)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }

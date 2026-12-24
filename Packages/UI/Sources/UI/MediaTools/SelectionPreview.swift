@@ -60,16 +60,41 @@ struct SelectionPreview {
     let selection: PageSelection
     /// Lines that are not selected but hold on to something that is.
     let followers: Set<ItemID>
+    /// What is selected, before the drag.
+    let picture: ItemPicture
+    private let isImagesOnly: Bool
+    /// False when turning the elements looks different from turning a picture of them.
+    private let turnsAsPicture: Bool
 
     init(_ selection: PageSelection, in page: PageDocument) {
         let items = Set(selection.items), strokes = Set(selection.strokes)
         let followers = Self.followers(of: items, in: page)
         self.selection = selection
         self.followers = followers
+        let own = page.items.filter { items.contains($0.id) }
+        let ink = strokes.isEmpty ? [] : page.strokes.filter { strokes.contains($0.id) }
+        picture = ItemPicture(items: own, strokes: ink, paper: page.paper)
+        isImagesOnly = ink.isEmpty && own.allSatisfy { item in
+            if case .image = item.content { return true }
+            return false
+        }
+        // Shadows always fall down the page, and lines are laid out again.
+        turnsAsPicture = own.allSatisfy { item in
+            switch item.content {
+            case .image: true
+            case .text(let box): !box.style.hasShadow
+            case .shape(let shape): !shape.isConnector
+            case .stickyNote: false
+            }
+        }
         self.page = PageDocument(
             size: page.size, paper: page.paper,
-            items: page.items.filter { items.contains($0.id) || followers.contains($0.id) },
-            strokes: strokes.isEmpty ? [] : page.strokes.filter { strokes.contains($0.id) })
+            items: page.items.filter { items.contains($0.id) || followers.contains($0.id) }, strokes: ink)
+    }
+
+    /// True when `picture` can be moved as it is instead of drawing the elements again.
+    func reusesPicture(for transform: CGAffineTransform) -> Bool {
+        transform.isOnlyMove || isImagesOnly || (turnsAsPicture && transform.isOnlyTurn)
     }
 
     static func followers(of items: Set<ItemID>, in page: PageDocument) -> Set<ItemID> {
@@ -103,4 +128,7 @@ struct SelectionPreview {
 
 extension CGAffineTransform {
     var isOnlyMove: Bool { a == 1 && b == 0 && c == 0 && d == 1 }
+
+    /// Keeps all sizes and does not mirror. May also move.
+    var isOnlyTurn: Bool { abs(a - d) < 1e-6 && abs(b + c) < 1e-6 && abs(a * a + b * b - 1) < 1e-6 }
 }

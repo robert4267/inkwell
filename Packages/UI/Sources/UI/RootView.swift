@@ -3,7 +3,7 @@ import SwiftUI
 
 public struct RootView: View {
     private let version: String
-    @State private var editor = Result { try EditorModel() }
+    @State private var editor = Result { try EditorModel(defaults: .standard) }
 
     public init(version: String) { self.version = version }
 

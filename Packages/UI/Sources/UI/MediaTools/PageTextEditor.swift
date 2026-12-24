@@ -62,6 +62,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         backgroundColor = .clear
         outline.fillColor = nil
         outline.lineWidth = 1
+        outline.opacity = 0
         addSubview(backdrop)
         layer.addSublayer(outline)
         setUpTextView()
@@ -126,6 +127,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
+        outline.fade(to: 1, duration: 0.16)
         // SwiftUI is still updating here, so shared state and focus have to wait.
         Task { [weak self] in
             guard let self, !self.isFinished, self.window != nil else { return }
@@ -146,7 +148,8 @@ final class TextEditingView: UIView, UITextViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        place()
+        // The keyboard lays this view out inside its own animation, which must not carry the text along.
+        UIView.performWithoutAnimation { place() }
     }
 
     private func fitted(_ item: PageItem) -> PageItem { item.fittingText(minimumHeight: minimumHeight) }

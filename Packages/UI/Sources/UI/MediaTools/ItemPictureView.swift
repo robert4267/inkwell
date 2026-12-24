@@ -85,14 +85,14 @@ enum InkSketch {
     }
 }
 
-/// Shows a picture where it belongs on screen, sharp at any zoom. Never larger than the canvas.
+/// Shows a picture where it belongs on screen, sharp at any zoom. Never much larger than the canvas.
 final class ItemPictureView: UIView {
     private var picture: ItemPicture?
     private var extent = CGRect.null
     private var zoom: CGFloat = 1
-    /// Page origin in this view.
-    private var origin = CGPoint.zero
-    private var drawnPlace = CGRect.null
+    /// Page space to the superview, as in the bitmap.
+    private var drawn = CGAffineTransform.identity
+    private var isDrawnTurned = false
     private var isWhole = false
 
     override init(frame: CGRect) {
@@ -107,9 +107,9 @@ final class ItemPictureView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Not used") }
 
-    /// `offset` moves the picture, in page points. While only that changes, nothing is redrawn.
+    /// `moved` changes the finished picture, in page space. While only that changes, nothing is redrawn.
     /// `canvas` is the visible area in the superview.
-    func show(_ new: ItemPicture?, camera: PageTransform, offset: CGVector = .zero, canvas: CGRect) {
+    func show(_ new: ItemPicture?, camera: PageTransform, moved: CGAffineTransform = .identity, canvas: CGRect) {
         guard let new, !new.items.isEmpty || !new.strokes.isEmpty else {
             picture = nil
             isHidden = true
@@ -119,16 +119,28 @@ final class ItemPictureView: UIView {
         if picture != new { extent = new.extent }
         picture = new
         zoom = camera.zoom
-        let place = camera.toView(extent.offsetBy(dx: offset.dx, dy: offset.dy))
+        let wanted = moved.concatenating(camera.affine)
         if isSame, isWhole {
-            // Whole pixels keep the picture sharp.
-            let pixel = 1 / max(traitCollection.displayScale, 1)
-            let dx = ((place.minX - drawnPlace.minX) / pixel).rounded() * pixel
-            let dy = ((place.minY - drawnPlace.minY) / pixel).rounded() * pixel
-            transform = CGAffineTransform(translationX: dx, y: dy)
-            return
+            let change = drawn.inverted().concatenating(wanted)
+            if moved.isOnlyMove, !isDrawnTurned {
+                // Whole pixels keep the picture sharp.
+                let pixel = 1 / max(traitCollection.displayScale, 1)
+                transform = CGAffineTransform(translationX: (change.tx / pixel).rounded() * pixel,
+                                              y: (change.ty / pixel).rounded() * pixel)
+                return
+            }
+            // Much larger than it was drawn, it would look blurred.
+            if max(hypot(change.a, change.b), hypot(change.c, change.d)) <= 1.5 {
+                // `transform` works around the centre.
+                transform = CGAffineTransform(translationX: center.x, y: center.y).concatenating(change)
+                    .concatenating(CGAffineTransform(translationX: -center.x, y: -center.y))
+                return
+            }
         }
-        let visible = place.intersection(canvas).integral
+        let place = extent.applying(wanted)
+        // Drawn whole where possible, so that dragging it over the edge needs no redrawing.
+        let fits = place.width * place.height <= canvas.width * canvas.height * 1.5
+        let visible = (fits ? place : place.intersection(canvas)).integral
         transform = .identity
         guard !visible.isEmpty, !visible.isNull else {
             isWhole = false
@@ -136,20 +148,19 @@ final class ItemPictureView: UIView {
             return
         }
         isHidden = false
-        isWhole = canvas.contains(place)
-        drawnPlace = place
+        isWhole = fits
+        drawn = wanted
+        isDrawnTurned = !moved.isOnlyMove
         frame = visible
-        origin = CGPoint(x: camera.origin.x + offset.dx * zoom - visible.minX,
-                         y: camera.origin.y + offset.dy * zoom - visible.minY)
         setNeedsDisplay()
     }
 
     override func draw(_ rect: CGRect) {
         guard let picture, let context = UIGraphicsGetCurrentContext() else { return }
-        context.translateBy(x: origin.x, y: origin.y)
-        context.scaleBy(x: zoom, y: zoom)
-        let area = CGRect(x: (rect.minX - origin.x) / zoom, y: (rect.minY - origin.y) / zoom,
-                          width: rect.width / zoom, height: rect.height / zoom)
-        picture.draw(in: context, rect: area, scale: zoom * contentScaleFactor)
+        // The frame cannot be used here: the view may have been moved since `show`.
+        let corner = CGPoint(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2)
+        let map = drawn.concatenating(CGAffineTransform(translationX: -corner.x, y: -corner.y))
+        context.concatenate(map)
+        picture.draw(in: context, rect: rect.applying(map.inverted()), scale: zoom * contentScaleFactor)
     }
 }

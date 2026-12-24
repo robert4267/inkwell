@@ -123,14 +123,17 @@ extension ToolKind {
 struct BarIcon: View {
     let icon: ChromeIcon
     var isOn = false
+    /// False in a row that marks the active icon with a `SelectionTile`.
+    var hasTile = true
 
     var body: some View {
         icon.image
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(isOn ? ChromeColor.darkIcon : .white)
             .frame(width: 44, height: 44)
-            .background(isOn ? Color.white : .clear, in: .rect(cornerRadius: 10))
+            .background(.white.opacity(isOn && hasTile ? 1 : 0), in: .rect(cornerRadius: 10))
             .contentShape(.rect)
+            .motion(Motion.quick, value: isOn)
     }
 }
 
@@ -138,14 +141,39 @@ struct BarIcon: View {
 struct PillIcon: View {
     let icon: ChromeIcon
     var isOn = false
+    /// False in a row that marks the active icon with a `SelectionTile`.
+    var hasTile = true
 
     var body: some View {
         icon.image
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(isOn ? ChromeColor.accent : ChromeColor.ink)
             .frame(width: 44, height: 44)
-            .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))
+            .background(ChromeColor.selected.opacity(isOn && hasTile ? 1 : 0), in: .rect(cornerRadius: 10))
             .contentShape(.rect)
+            .motion(Motion.quick, value: isOn)
+    }
+}
+
+/// Marks the active one in a row of 44 pt buttons and slides to the next. Goes behind the row, at its leading edge.
+struct SelectionTile: View {
+    let slot: Int?
+    var gap: CGFloat = 0
+    var color = ChromeColor.selected
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let slot {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(color)
+                    .frame(width: 44, height: 44)
+                    .offset(x: CGFloat(slot) * (44 + gap))
+                    .transition(.opacity)
+            }
+        }
+        .motion(Motion.quick, value: slot)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -157,17 +185,41 @@ struct PillChoice: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 15, weight: isOn ? .semibold : .regular))
+            SteadyText(title, size: 15, isBold: isOn)
                 .foregroundStyle(isOn ? ChromeColor.accent : ChromeColor.ink)
-                .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(minWidth: 44, minHeight: 44)
-                .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))
+                .background(ChromeColor.selected.opacity(isOn ? 1 : 0), in: .rect(cornerRadius: 10))
                 .contentShape(.rect)
+                .motion(Motion.quick, value: isOn)
         }
         .buttonStyle(ChromeButtonStyle())
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// One line that is as wide in regular as in semibold, so that choosing it moves nothing beside it.
+struct SteadyText: View {
+    let text: String
+    let size: CGFloat
+    let isBold: Bool
+
+    init(_ text: String, size: CGFloat, isBold: Bool) {
+        self.text = text
+        self.size = size
+        self.isBold = isBold
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, weight: .semibold))
+            .lineLimit(1)
+            .hidden()
+            .overlay {
+                Text(text)
+                    .font(.system(size: size, weight: isBold ? .semibold : .regular))
+                    .lineLimit(1)
+            }
     }
 }
 
@@ -180,7 +232,7 @@ struct PillDivider: View {
     }
 }
 
-/// Keeps the label's own colours and dims it while pressed or disabled.
+/// Keeps the label's own colours. Shrinks and dims it a little while pressed, and dims it while disabled.
 struct ChromeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Pressable(configuration: configuration)
@@ -189,19 +241,41 @@ struct ChromeButtonStyle: ButtonStyle {
     private struct Pressable: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
-            configuration.label.opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+                .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+                .motion(Motion.quick, value: configuration.isPressed)
+                .motion(Motion.quick, value: isEnabled)
         }
     }
 }
 
 struct PillBackground: ViewModifier {
     func body(content: Content) -> some View {
-        content
-            .background(.regularMaterial, in: .rect(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.18), radius: 7, y: 2)
+        // The shadow belongs to the shape alone, so changes of the content do not redraw it.
+        content.background {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(.regularMaterial)
+                .shadow(color: .black.opacity(0.18), radius: 7, y: 2)
+        }
     }
+}
+
+extension AnyTransition {
+    /// A fade in which what is leaving takes no more touches.
+    @MainActor
+    static var crossfade: AnyTransition {
+        .opacity.combined(with: .modifier(active: Untouchable(isGone: true), identity: Untouchable(isGone: false)))
+    }
+}
+
+private struct Untouchable: ViewModifier {
+    let isGone: Bool
+
+    func body(content: Content) -> some View { content.allowsHitTesting(!isGone) }
 }
 
 /// Content of a popover. Scrolls only when the window is too short for it.
@@ -235,7 +309,13 @@ struct ColorSwatch: View {
             .overlay { Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 1) }
             .frame(width: size, height: size)
             .padding(4)
-            .overlay { if isOn { Circle().strokeBorder(ChromeColor.accent, lineWidth: 2.5) } }
+            .overlay {
+                Circle()
+                    .strokeBorder(ChromeColor.accent, lineWidth: 2.5)
+                    .scaleEffect(isOn ? 1 : 0.8)
+                    .opacity(isOn ? 1 : 0)
+                    .motion(Motion.quick, value: isOn)
+            }
             .frame(width: 44, height: 44)
             .contentShape(.rect)
     }

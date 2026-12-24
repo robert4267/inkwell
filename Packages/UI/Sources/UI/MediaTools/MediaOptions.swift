@@ -91,15 +91,31 @@ private struct ImageOptions: View {
 
     var body: some View {
         MediaButton(label: "Photos", symbol: "photo.on.rectangle") { picksPhotos = true }
-            .modifier(PictureSources(picksPhotos: $picksPhotos, picksFiles: $picksFiles) { asset in
-                if let asset { model.insert(asset) } else { model.media.problem = "This picture could not be read." }
-            })
+            .modifier(PictureSources(picksPhotos: $picksPhotos, picksFiles: $picksFiles,
+                                     begin: { begin() }, finish: { finish() }, add: { add($0) }))
         MediaButton(label: "Files", symbol: "folder") { picksFiles = true }
         MediaPasteButton(model: model)
         MediaDivider()
         MediaButton(label: "Crop", symbol: "crop") { model.media.cropping = image }
             .disabled(image == nil)
             .opacity(image == nil ? 0.35 : 1)
+    }
+
+    // The batch lives in the session, because the pill may go away while pictures are read.
+    private func begin() { model.media.batch = PlacedBatch(at: model.visibleCenter) }
+
+    private func add(_ asset: PageAsset?) {
+        guard let asset else {
+            model.media.problem = "This picture could not be read."
+            return
+        }
+        let id = model.insert(asset, at: model.media.batch?.place)
+        model.media.batch?.add(id)
+    }
+
+    private func finish() {
+        model.media.batch?.finish(in: model)
+        model.media.batch = nil
     }
 
     private var image: ItemID? {

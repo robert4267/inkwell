@@ -11,8 +11,13 @@ struct ColorPopover: View {
     let model: EditorModel
     private let settings = ChromeSettings.shared
     @State private var tab = Tab.presets
+    /// The quick colour that a new colour replaces. Nil adds one.
+    @State private var slot: Int?
 
-    init(model: EditorModel) { self.model = model }
+    init(model: EditorModel, slot: Int?) {
+        self.model = model
+        _slot = State(initialValue: slot)
+    }
 
     var body: some View {
         PopoverBody(width: 312) {
@@ -23,7 +28,7 @@ struct ColorPopover: View {
                 .pickerStyle(.segmented)
                 switch tab {
                 case .presets: grid(ColorPresets.colors(for: model.tools.pen))
-                case .custom: CustomColor(model: model)
+                case .custom: CustomColor(model: model, slot: slot).id(slot)
                 case .history: history
                 }
                 Divider()
@@ -47,7 +52,11 @@ struct ColorPopover: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 6), spacing: 0) {
             ForEach(colors, id: \.self) { color in
                 Button {
-                    model.send(.addPenColor(color))
+                    if let slot {
+                        model.send(.replacePenColor(slot: slot, color))
+                    } else {
+                        model.send(.addPenColor(color))
+                    }
                     settings.remember(color)
                 } label: { ColorSwatch(color: color, isOn: model.tools.penStyle.color == color) }
                     .buttonStyle(ChromeButtonStyle())
@@ -57,26 +66,9 @@ struct ColorPopover: View {
     }
 
     private var quickColors: some View {
-        let colors = model.tools.preset.colors
-        return VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("Quick colours").font(.subheadline).foregroundStyle(ChromeColor.quiet)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 6), spacing: 0) {
-                ForEach(colors, id: \.self) { color in
-                    Button { model.send(.removePenColor(color)) } label: {
-                        ColorSwatch(color: color).overlay(alignment: .topTrailing) {
-                            if colors.count > 1 {
-                                ChromeIcon.remove.image
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .red)
-                                    .font(.system(size: 15))
-                            }
-                        }
-                    }
-                    .buttonStyle(ChromeButtonStyle())
-                    .disabled(colors.count < 2)
-                    .accessibilityLabel("Remove \(color.chromeName)")
-                }
-            }
+            QuickColorGrid(model: model, slot: $slot)
         }
     }
 }
@@ -84,12 +76,16 @@ struct ColorPopover: View {
 /// The system picker brings the wheel, sliders and the eyedropper.
 private struct CustomColor: View {
     let model: EditorModel
+    /// The quick colour that follows the picker. Nil leaves the row alone until the button is pressed.
+    let slot: Int?
     @State private var color: Color
     @State private var hex: String
     @State private var isInvalid = false
+    @State private var hasChanged = false
 
-    init(model: EditorModel) {
+    init(model: EditorModel, slot: Int?) {
         self.model = model
+        self.slot = slot
         let now = model.tools.penStyle.color
         _color = State(initialValue: now.chromeColor)
         _hex = State(initialValue: now.hex)
@@ -114,21 +110,29 @@ private struct CustomColor: View {
             if isInvalid {
                 Text("Enter six digits from 0 to F.").font(.caption).foregroundStyle(.red)
             }
-            Button {
-                let ink = InkColor(chrome: color)
-                model.send(.addPenColor(ink))
-                ChromeSettings.shared.remember(ink)
-            } label: { Label("Add to quick colours", chrome: .plus).frame(maxWidth: .infinity, minHeight: 32) }
-                .buttonStyle(.bordered)
+            if slot == nil {
+                Button {
+                    let ink = InkColor(chrome: color)
+                    model.send(.addPenColor(ink))
+                    ChromeSettings.shared.remember(ink)
+                } label: { Label("Add to quick colours", chrome: .plus).frame(maxWidth: .infinity, minHeight: 32) }
+                    .buttonStyle(.bordered)
+            }
         }
         .buttonStyle(.borderless)
-        // Dragging in the picker reports many colours, so only the button adds one to the row.
+        // Dragging in the picker reports many colours. They change one swatch, or none until the button adds one.
         .onChange(of: color) { _, new in
             let ink = InkColor(chrome: new)
             hex = ink.hex
             isInvalid = false
-            model.send(.setPenColor(ink))
+            hasChanged = true
+            if let slot {
+                model.send(.replacePenColor(slot: slot, ink))
+            } else {
+                model.send(.setPenColor(ink))
+            }
         }
+        .onDisappear { if slot != nil, hasChanged { ChromeSettings.shared.remember(InkColor(chrome: color)) } }
     }
 
     private func applyHex() {

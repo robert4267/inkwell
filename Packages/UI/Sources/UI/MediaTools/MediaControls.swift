@@ -25,6 +25,7 @@ struct MediaButton: View {
             MediaIcon(symbol: symbol)
                 .foregroundStyle(isOn ? Color(uiColor: .mediaAccent) : Color.primary)
                 .background(isOn ? Color(uiColor: .mediaAccent).opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .motion(Motion.quick, value: isOn)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -46,6 +47,7 @@ struct MediaTextLabel: View {
             .foregroundStyle(isOn ? Color(uiColor: .mediaAccent) : Color.primary)
             .background(isOn ? Color(uiColor: .mediaAccent).opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
+            .motion(Motion.quick, value: isOn)
     }
 }
 
@@ -77,7 +79,9 @@ struct MediaColorDot: View {
             .frame(width: 26, height: 26)
             .padding(4)
             .overlay {
-                if isOn { Circle().strokeBorder(Color(uiColor: .mediaAccent), lineWidth: 2.5) }
+                Circle().strokeBorder(Color(uiColor: .mediaAccent), lineWidth: 2.5)
+                    .opacity(isOn ? 1 : 0)
+                    .motion(Motion.quick, value: isOn)
             }
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())

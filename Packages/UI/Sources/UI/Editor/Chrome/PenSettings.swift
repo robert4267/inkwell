@@ -56,7 +56,10 @@ struct PenSettings: View {
         if hasNib || tool == .highlighter { toggle("React to pen rotation", $model.penReactsToRoll) }
         if !PenWidth.isBroad(tool) { toggle("Thickness follows speed", $model.penAdjustsWidthBySpeed) }
         if tool == .highlighter { toggle("Always draw straight", $model.keepsHighlighterStraight) }
-        if tool == .tape { toggle("Always draw straight", $model.keepsTapeStraight) }
+        if tool == .tape {
+            toggle("Always draw straight", $model.keepsTapeStraight)
+            TapeButtons(model: model)
+        }
     }
 
     @ViewBuilder
@@ -71,6 +74,26 @@ struct PenSettings: View {
     private func toggle(_ title: String, _ value: Binding<Bool>) -> some View {
         Toggle(title, isOn: value).frame(minHeight: 44)
     }
+}
+
+/// Acts on all tape of the page. Its own view, because it looks through the page for tape.
+private struct TapeButtons: View {
+    let model: EditorModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Divider()
+            HStack(spacing: 8) {
+                Button { model.revealAllTape() } label: { title("Reveal all") }
+                Button { model.hideAllTape() } label: { title("Hide all") }
+            }
+            Button(role: .destructive) { model.removeAllTape() } label: { title("Remove all") }
+        }
+        .buttonStyle(.bordered)
+        .disabled(!model.hasTape)
+    }
+
+    private func title(_ text: String) -> some View { Text(text).frame(maxWidth: .infinity, minHeight: 32) }
 }
 
 /// A sample stroke on the paper of the current page, drawn by the real pen engine.

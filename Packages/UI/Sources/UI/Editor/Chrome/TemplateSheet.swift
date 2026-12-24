@@ -18,7 +18,10 @@ struct PaperPreview: View {
         Rectangle()
             .fill(paper.background.chromeColor)
             .aspectRatio(size.width / size.height, contentMode: .fit)
-            .overlay { if let image { Image(uiImage: image).resizable() } }
+            .overlay {
+                ZStack { if let image { Image(uiImage: image).resizable().transition(.opacity) } }
+                    .motion(Motion.quick, value: image == nil)
+            }
             .clipShape(.rect(cornerRadius: 4))
             .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1) }
             .task(id: Request(paper: paper, size: size)) {
@@ -259,6 +262,7 @@ struct TemplateSheet: View {
                 .frame(minHeight: 44)
                 .background(isChosen ? ChromeColor.accent.opacity(0.15) : Color.primary.opacity(0.06), in: .capsule)
                 .contentShape(.capsule)
+                .motion(Motion.quick, value: isChosen)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -301,7 +305,10 @@ struct TemplateSheet: View {
                     .frame(height: 140)
                     .padding(4)
                     .overlay {
-                        if isChosen { RoundedRectangle(cornerRadius: 8).strokeBorder(ChromeColor.accent, lineWidth: 3) }
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(ChromeColor.accent, lineWidth: 3)
+                            .opacity(isChosen ? 1 : 0)
+                            .motion(Motion.quick, value: isChosen)
                     }
                 Text(name).font(.caption).foregroundStyle(isChosen ? ChromeColor.ink : ChromeColor.quiet)
             }

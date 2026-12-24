@@ -27,8 +27,13 @@ private struct LassoTrailHost: UIViewRepresentable {
     }
 }
 
+/// The loop closes and fades when the pencil lifts. It follows the page until it is gone.
 final class LassoTrailView: UIView {
+    private static let fade: CFTimeInterval = 0.2
+
     private let line = CAShapeLayer()
+    private var trail: (points: [CGPoint], isRectangle: Bool)?
+    private var ending: Task<Void, Never>?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -44,26 +49,50 @@ final class LassoTrailView: UIView {
     required init?(coder: NSCoder) { fatalError("Not used") }
 
     func show(_ points: [CGPoint], isRectangle: Bool, camera: PageTransform) {
-        guard points.count > 1, let first = points.first, let last = points.last else {
-            guard line.path != nil else { return }
-            line.removeAllAnimations()
-            line.path = nil
-            return
+        if points.count > 1 {
+            if ending != nil {
+                ending?.cancel()
+                ending = nil
+                line.removeAnimation(forKey: "fade")
+            }
+            trail = (points, isRectangle)
+            draw(points, isRectangle: isRectangle, isClosed: false, camera: camera)
+        } else if let trail {
+            if ending == nil { end() }
+            draw(trail.points, isRectangle: trail.isRectangle, isClosed: true, camera: camera)
         }
+    }
+
+    private func end() {
+        line.fade(to: 0, duration: Self.fade)
+        ending = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(LassoTrailView.fade))
+            guard !Task.isCancelled, let self else { return }
+            self.ending = nil
+            self.trail = nil
+            self.line.removeAllAnimations()
+            self.line.path = nil
+        }
+    }
+
+    private func draw(_ points: [CGPoint], isRectangle: Bool, isClosed: Bool, camera: PageTransform) {
+        guard let first = points.first, let last = points.last else { return }
         let path = CGMutablePath()
         if isRectangle {
             path.addRect(CGRect(x: min(first.x, last.x), y: min(first.y, last.y),
                                 width: abs(last.x - first.x), height: abs(last.y - first.y)))
         } else {
             path.addLines(between: points)
+            if isClosed { path.closeSubpath() }
         }
-        var place = CGAffineTransform(a: camera.zoom, b: 0, c: 0, d: camera.zoom, tx: camera.origin.x, ty: camera.origin.y)
+        var place = camera.affine
         let accent = UIColor.mediaAccent.resolvedColor(with: traitCollection)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         line.path = path.copy(using: &place)
         line.strokeColor = accent.cgColor
         line.fillColor = accent.withAlphaComponent(0.08).cgColor
+        if !isClosed { line.opacity = 1 }
         CATransaction.commit()
         guard line.animation(forKey: "march") == nil, !UIAccessibility.isReduceMotionEnabled else { return }
         let march = CABasicAnimation(keyPath: "lineDashPhase")
@@ -138,6 +167,7 @@ final class LaserView: UIView {
             if isDot {
                 let center = camera.toView(last)
                 glow.path = CGPath(ellipseIn: CGRect(x: center.x - 7, y: center.y - 7, width: 14, height: 14), transform: nil)
+                glow.shadowPath = glow.path
                 core.path = CGPath(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6), transform: nil)
                 return
             }
@@ -152,6 +182,7 @@ final class LaserView: UIView {
 
     private var active: Beam?
     private var fading: [Beam] = []
+    private var camera = PageTransform.identity
     private var seen: (points: [CGPoint], phase: InputPhase) = ([], .ended)
 
     override init(frame: CGRect) {
@@ -171,7 +202,10 @@ final class LaserView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         active?.place(camera)
-        for beam in fading { beam.place(camera) }
+        if camera != self.camera {
+            self.camera = camera
+            for beam in fading { beam.place(camera) }
+        }
         CATransaction.commit()
         if phase == .ended || phase == .cancelled, let beam = active {
             active = nil
@@ -197,12 +231,8 @@ final class LaserView: UIView {
 
     private func fadeOut(_ beam: Beam) {
         fading.append(beam)
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = 1
-        animation.toValue = 0
-        animation.duration = Self.fade
-        beam.glow.opacity = 0
-        beam.glow.add(animation, forKey: "fade")
+        // Stays readable for a moment before it goes.
+        beam.glow.fade(to: 0, duration: Self.fade, timing: .easeIn)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(LaserView.fade))
             beam.glow.removeFromSuperlayer()

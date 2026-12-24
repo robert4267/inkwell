@@ -3,14 +3,22 @@ import QuartzCore
 /// Ticks once per display refresh while something moves, and not at all otherwise.
 @MainActor
 final class AnimationClock: NSObject {
-    private let tick: @MainActor (TimeInterval) -> Bool
+    private let tick: @MainActor () -> Bool
     private var link: CADisplayLink?
+    private var frameTime: TimeInterval?
 
-    /// `tick` gets the time the frame will be shown and returns whether to go on.
-    init(tick: @escaping @MainActor (TimeInterval) -> Bool) {
+    /// `tick` returns whether to go on.
+    init(tick: @escaping @MainActor () -> Bool) {
         self.tick = tick
         super.init()
     }
+
+    /// The first tick has come and more will follow.
+    var isTicking: Bool { frameTime != nil }
+
+    /// While ticking, the time the current frame will be shown, so all movement shares one
+    /// evenly spaced clock.
+    var now: TimeInterval { frameTime ?? CACurrentMediaTime() }
 
     func start() {
         guard link == nil else { return }
@@ -20,8 +28,10 @@ final class AnimationClock: NSObject {
     }
 
     @objc private func step(_ sender: CADisplayLink) {
-        guard !tick(sender.targetTimestamp) else { return }
+        frameTime = sender.targetTimestamp
+        guard !tick() else { return }
         sender.invalidate()
         link = nil
+        frameTime = nil
     }
 }

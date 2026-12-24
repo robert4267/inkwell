@@ -13,6 +13,7 @@ struct CropLayer: View {
                 model.replace(item.with(content: .image(ImageItem(asset: image.asset, crop: crop))))
             }
             .id(id)
+            .transition(.quietFade)
         }
     }
 }

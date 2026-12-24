@@ -41,6 +41,8 @@ struct ToolRow: View {
     @State private var isClearing = false
     @State private var isDeleting = false
     @State private var pageNumber = ""
+    /// Taken when the question opens. Reading the pages here would redo the whole row after every stroke.
+    @State private var pageCount = 1
 
     var body: some View {
         GeometryReader { geometry in
@@ -51,7 +53,7 @@ struct ToolRow: View {
         .background(ChromeColor.bar, ignoresSafeAreaEdges: .horizontal)
         .sheet(item: $sheet) { ChromeSheetView(model: model, sheet: $0) }
         .alert("Go to page", isPresented: $isGoingToPage) {
-            TextField("1 to \(model.document.pages.count)", text: $pageNumber).keyboardType(.numberPad)
+            TextField("1 to \(pageCount)", text: $pageNumber).keyboardType(.numberPad)
             Button("Cancel", role: .cancel) {}
             Button("Go") { if let number = Int(pageNumber) { model.goToPage(number - 1) } }
         }
@@ -103,9 +105,9 @@ struct ToolRow: View {
         }
     }
 
-    private func toggle(_ icon: ChromeIcon, _ title: String, isOn: Bool,
+    private func toggle(_ icon: ChromeIcon, _ title: String, isOn: Bool, hasTile: Bool = true,
                         action: @escaping () -> Void) -> some View {
-        Button(action: action) { BarIcon(icon: icon, isOn: isOn) }
+        Button(action: action) { BarIcon(icon: icon, isOn: isOn, hasTile: hasTile) }
             .hoverEffect(.highlight)
             .accessibilityLabel(title)
             .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -115,11 +117,17 @@ struct ToolRow: View {
 
     private func centre(_ layout: BarLayout) -> some View {
         HStack(spacing: BarLayout.gap) {
-            ForEach(layout.tools, id: \.self) { kind in
-                toggle(kind.chromeIcon, kind.chromeTitle,
-                       isOn: model.tools.kind == kind && !model.tools.isReadOnly) {
-                    model.send(.select(kind))
+            HStack(spacing: BarLayout.gap) {
+                ForEach(layout.tools, id: \.self) { kind in
+                    toggle(kind.chromeIcon, kind.chromeTitle,
+                           isOn: model.tools.kind == kind && !model.tools.isReadOnly, hasTile: false) {
+                        model.send(.select(kind))
+                    }
                 }
+            }
+            .background(alignment: .leading) {
+                SelectionTile(slot: model.tools.isReadOnly ? nil : layout.tools.firstIndex(of: model.tools.kind),
+                              gap: BarLayout.gap, color: .white)
             }
             Menu {
                 if !layout.overflow.isEmpty {
@@ -172,25 +180,42 @@ struct ToolRow: View {
         if !layout.showsMinorButtons || !layout.showsReadOnly {
             CollapsedItems(model: model, layout: layout)
         }
-        pageItems
+        PageItems(model: model) {
+            sheet = .changeTemplate
+        } goToPage: {
+            pageNumber = ""
+            pageCount = model.document.pages.count
+            isGoingToPage = true
+        } clear: {
+            isClearing = true
+        } delete: {
+            isDeleting = true
+        }
         ViewItems(model: model, version: version)
     }
+}
 
-    private var pageItems: some View {
+/// What can be done with the page on screen. Its own view, because it follows the pages, which change with
+/// every stroke.
+private struct PageItems: View {
+    let model: EditorModel
+    let changeTemplate: () -> Void
+    let goToPage: () -> Void
+    let clear: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
         Section("Page \(model.document.currentIndex + 1) of \(model.document.pages.count)") {
             Button { model.document.toggleBookmark(model.page.id) } label: {
                 let isMarked = model.document.bookmarks.contains(model.page.id)
                 Label(isMarked ? "Remove bookmark" : "Bookmark", chrome: isMarked ? .bookmarked : .bookmark)
             }
-            Button { model.paste() } label: { Label("Paste", chrome: .paste) }
+            Button { model.pasteNewest() } label: { Label("Paste", chrome: .paste) }
             Button { model.duplicatePage(model.page.id) } label: { Label("Duplicate page", chrome: .duplicate) }
-            Button { sheet = .changeTemplate } label: { Label("Change template", chrome: .template) }
-            Button {
-                pageNumber = ""
-                isGoingToPage = true
-            } label: { Label("Go to page", chrome: .goToPage) }
-            Button(role: .destructive) { isClearing = true } label: { Label("Clear page", chrome: .eraser) }
-            Button(role: .destructive) { isDeleting = true } label: { Label("Delete page", chrome: .trash) }
+            Button(action: changeTemplate) { Label("Change template", chrome: .template) }
+            Button(action: goToPage) { Label("Go to page", chrome: .goToPage) }
+            Button(role: .destructive, action: clear) { Label("Clear page", chrome: .eraser) }
+            Button(role: .destructive, action: delete) { Label("Delete page", chrome: .trash) }
                 .disabled(model.document.pages.count < 2)
         }
     }
@@ -264,14 +289,21 @@ private struct ViewItems: View {
             } label: { Label("Page turning", chrome: .turnDirection) }
                 .pickerStyle(.menu)
             Toggle(isOn: $model.drawsWithFinger) { Label("Draw with finger", chrome: .finger) }
-            Toggle(isOn: $settings.undoOnRight) { Label("Undo buttons on the right", chrome: .undo) }
+            Toggle(isOn: undoOnRight) { Label("Undo buttons on the right", chrome: .undo) }
             if settings.pillPlace != nil {
-                Button { settings.pillPlace = nil } label: { Label("Put tool options back", chrome: .centre) }
+                Button { Motion.perform(Motion.panel) { settings.pillPlace = nil } } label: {
+                    Label("Put tool options back", chrome: .centre)
+                }
             }
         }
         Section("Inkwell \(version)") {
             Toggle(isOn: $model.showsPerformance) { Label("Performance display", chrome: .performance) }
         }
+    }
+
+    private var undoOnRight: Binding<Bool> {
+        Binding(get: { ChromeSettings.shared.undoOnRight },
+                set: { isRight in Motion.perform(Motion.panel) { ChromeSettings.shared.undoOnRight = isRight } })
     }
 }
 

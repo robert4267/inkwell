@@ -2,22 +2,22 @@ import CoreContracts
 import InkEngine
 import SwiftUI
 
-/// Outline and handles of the selection. Exists only while something is selected.
+/// Outline and handles of the selection. Stays in place without one, so that the frame can fade
+/// out while it follows the page, but then takes no touches.
 struct SelectionLayer: View {
     let model: EditorModel
 
     var body: some View {
-        if let selection = model.selection {
-            SelectionHost(model: model, selection: selection, page: model.page,
-                          transform: model.selectionTransform, camera: model.camera.transform,
-                          connector: model.media.connector)
-        }
+        SelectionHost(model: model, selection: model.selection, page: model.page,
+                      transform: model.selectionTransform, camera: model.camera.transform,
+                      connector: model.media.connector)
+            .allowsHitTesting(model.selection != nil)
     }
 }
 
 private struct SelectionHost: UIViewRepresentable {
     let model: EditorModel
-    let selection: PageSelection
+    let selection: PageSelection?
     let page: PageDocument
     let transform: CGAffineTransform
     let camera: PageTransform
@@ -73,9 +73,14 @@ final class SelectionView: UIView {
     private var drag: Drag?
     private var pinch: Pinch?
     private var guides: [SnapGuide] = []
+    /// What a dragged item can line up with. Collected once per drag.
+    private var targets: [CGRect] = []
     /// Last thing snapped to, so that the pencil taps once per catch.
     private var caught: [CGPoint] = []
 
+    /// Holds everything drawn, and fades as a whole.
+    private let chrome = UIView()
+    private var isShown = false
     private let outline = CAShapeLayer()
     private let guideLines = CAShapeLayer()
     private let anchorDots = CAShapeLayer()
@@ -92,18 +97,21 @@ final class SelectionView: UIView {
         outline.lineWidth = 1.5
         guideLines.fillColor = nil
         guideLines.lineWidth = 1
+        guideLines.opacity = 0
         anchorDots.lineWidth = 1.5
         knobs.lineWidth = 1.5
         knobs.shadowOpacity = 0.2
         knobs.shadowRadius = 2
         knobs.shadowOffset = CGSize(width: 0, height: 1)
-        for layer in [outline, guideLines, anchorDots, knobs] { self.layer.addSublayer(layer) }
+        chrome.isUserInteractionEnabled = false
+        chrome.alpha = 0
+        addSubview(chrome)
+        for layer in [outline, guideLines, anchorDots, knobs] { chrome.layer.addSublayer(layer) }
         turnIcon.image = UIImage(systemName: "arrow.clockwise",
                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
         turnIcon.contentMode = .center
         turnIcon.tintColor = .mediaAccent
-        addSubview(turnIcon)
-        isAccessibilityElement = true
+        chrome.addSubview(turnIcon)
         accessibilityLabel = "Selection"
         accessibilityHint = "Drag to move. Use the menu next to it for more."
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SelectionView, _: UITraitCollection) in
@@ -114,12 +122,12 @@ final class SelectionView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Not used") }
 
-    func update(_ new: PageSelection, page: PageDocument, transform: CGAffineTransform,
+    func update(_ new: PageSelection?, page: PageDocument, transform: CGAffineTransform,
                 camera: PageTransform, connector: PageItem?) {
-        if let selection, selection.items != new.items || selection.strokes != new.strokes {
-            drag = nil
-            pinch = nil
-            guides = []
+        guard let new else { return leave(page: page, camera: camera) }
+        if selection?.items != new.items || selection?.strokes != new.strokes {
+            reset()
+            appear()
         }
         if new != selection || page != self.page {
             box = SelectionFrame(new, in: page)
@@ -139,6 +147,45 @@ final class SelectionView: UIView {
 
     // MARK: Appearance
 
+    /// A frame around something else starts from nothing instead of jumping there.
+    private func appear() {
+        isShown = true
+        isAccessibilityElement = true
+        chrome.layer.removeAllAnimations()
+        chrome.alpha = 0
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            self.chrome.alpha = 1
+        }
+    }
+
+    private func leave(page new: PageDocument, camera: PageTransform) {
+        guard box != nil else { return }
+        self.camera = camera
+        if isShown {
+            isShown = false
+            isAccessibilityElement = false
+            reset()
+            selection = nil
+            connector = nil
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.chrome.alpha = 0
+            } completion: { [weak self] _ in
+                if let self, !self.isShown { self.vanish() }
+            }
+        }
+        // The frame belongs to the page it was on.
+        guard page?.id == new.id else { return vanish() }
+        quad = box?.quad(moved: .identity, camera: camera)
+        redraw()
+    }
+
+    private func vanish() {
+        box = nil
+        quad = nil
+        page = nil
+        redraw()
+    }
+
     private func redraw() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -151,6 +198,7 @@ final class SelectionView: UIView {
         knobs.strokeColor = accent
         guard let quad else {
             for layer in [outline, guideLines, anchorDots, knobs] { layer.path = nil }
+            knobs.shadowPath = nil
             turnIcon.isHidden = true
             return
         }
@@ -169,16 +217,23 @@ final class SelectionView: UIView {
         }
         outline.path = edge
         knobs.path = knobPath
+        // Without it the shadow is worked out from the pixels in every frame.
+        knobs.shadowPath = knobPath
         let turn = quad.position(of: .rotate)
         turnIcon.isHidden = turn == nil
         if let turn { turnIcon.frame = CGRect(x: turn.x - 12, y: turn.y - 12, width: 24, height: 24) }
 
-        let lines = CGMutablePath()
-        for guide in guides {
-            lines.move(to: camera.toView(guide.from))
-            lines.addLine(to: camera.toView(guide.to))
+        // Without guides the last ones stay while they fade.
+        if !guides.isEmpty {
+            let lines = CGMutablePath()
+            for guide in guides {
+                lines.move(to: camera.toView(guide.from))
+                lines.addLine(to: camera.toView(guide.to))
+            }
+            guideLines.path = lines
         }
-        guideLines.path = lines
+        let strength: Float = guides.isEmpty ? 0 : 1
+        if guideLines.opacity != strength { guideLines.fade(to: strength, duration: 0.12) }
         drawAnchors(accent)
         accessibilityFrame = UIAccessibility.convertToScreenCoordinates(quad.bounds, in: self)
     }
@@ -208,7 +263,9 @@ final class SelectionView: UIView {
 
     // MARK: Touches
 
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { quad?.hit(point) != nil }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        selection != nil && quad?.hit(point) != nil
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let pencil = touches.first(where: { $0.type == .pencil }) {
@@ -233,6 +290,10 @@ final class SelectionView: UIView {
         guard let handle = quad?.hit(place) else { return }
         drag = Drag(touch: touch, handle: handle, start: place)
         caught = []
+        targets = []
+        guard handle == .body, let selection, let page, !selection.items.isEmpty else { return }
+        let own = Set(selection.items)
+        targets = page.items.filter { !own.contains($0.id) && !$0.isConnector }.map(\.bounds)
     }
 
     private func startPinch(_ first: UITouch, _ second: UITouch) {
@@ -327,9 +388,7 @@ final class SelectionView: UIView {
     private func aligned(_ delta: CGVector) -> CGVector {
         guides = []
         guard let selection, let page, !selection.items.isEmpty else { return delta }
-        let own = Set(selection.items)
-        let others = page.items.filter { !own.contains($0.id) && !$0.isConnector }.map(\.bounds)
-        let snap = Snapping.align(selection.bounds.offsetBy(dx: delta.dx, dy: delta.dy), with: others,
+        let snap = Snapping.align(selection.bounds.offsetBy(dx: delta.dx, dy: delta.dy), with: targets,
                                   page: page.size, reach: Self.snapReach / camera.zoom)
         guides = snap.guides
         return CGVector(dx: delta.dx + snap.offset.dx, dy: delta.dy + snap.offset.dy)

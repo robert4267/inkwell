@@ -28,7 +28,9 @@ private struct RulerSurface: View {
     var body: some View {
         GeometryReader { space in
             ZStack(alignment: .topLeading) {
-                RulerDrawing(ruler: ruler, transform: transform, unit: unit)
+                // Not the stored thickness, which follows a pinch one step behind.
+                RulerDrawing(ruler: ruler.with(thickness: RulerEdge.bodyHeight / transform.zoom),
+                             transform: transform, unit: unit)
                 FingerDragArea(surface: CanvasHostView.self, maximumFingers: 2, contains: contains, onDrag: drag)
                     .allowsHitTesting(false)
                 placedControls(in: visible(space.size))
@@ -36,6 +38,8 @@ private struct RulerSurface: View {
         }
         .sensoryFeedback(.alignment, trigger: snappedStep) { _, new in held != nil && new != nil }
         .onChange(of: transform.zoom, initial: true) { _, zoom in
+            // While it fades out it must not come back.
+            guard model.ruler != nil else { return }
             // The ruler keeps its height on screen, so its edges move on the page.
             model.ruler = ruler.with(thickness: RulerEdge.bodyHeight / zoom)
         }

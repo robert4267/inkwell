@@ -18,6 +18,10 @@ final class MediaSession {
     var hidesMenu = false
     /// Shown by the overlays when something could not be read.
     var problem: String?
+    /// The newest short move on the page. Stays set when it is over.
+    var motion: PageMotion?
+    /// Pictures chosen together that are still arriving.
+    @ObservationIgnored var batch: PlacedBatch?
     private(set) var textPresets: [TextStyle]
 
     @ObservationIgnored let stickers: StickerLibrary
@@ -166,8 +170,17 @@ extension EditorModel {
 
     func toggleCollapsed(_ item: PageItem) {
         guard case .stickyNote(let note) = item.content else { return }
+        let old = page
         replace(item.with(content: .stickyNote(StickyNote(color: note.color, text: note.text,
                                                           isCollapsed: !note.isCollapsed))))
+        media.motion = PageMotion.note(item.id, from: old, to: page)
+    }
+
+    /// Shows what is under a piece of tape, or covers it again.
+    func toggleTape(_ id: StrokeID) {
+        let old = page
+        perform(TapeEditor.toggle(id, in: old))
+        media.motion = PageMotion.tape(id, from: old, to: page)
     }
 
     func setConnectorKind(_ kind: ShapeItem.Kind, of item: PageItem) {
@@ -176,28 +189,34 @@ extension EditorModel {
     }
 
     /// Puts an image in the middle of the view, or around `point` in page space.
-    func insert(_ asset: PageAsset, at point: CGPoint? = nil) {
+    @discardableResult
+    func insert(_ asset: PageAsset, at point: CGPoint? = nil) -> ItemID? {
         guard let natural = BackdropRenderer.naturalSize(of: asset) else {
             media.problem = "This picture could not be read."
-            return
+            return nil
         }
         finishEditing()
         let points = asset.kind == .image ? CGSize(width: natural.width / 2, height: natural.height / 2) : natural
-        insert(PageItem(frame: ImageImport.frame(for: points, around: point ?? visibleCenter, on: page.size),
-                        content: .image(ImageItem(asset: asset))))
+        let item = PageItem(frame: ImageImport.frame(for: points, around: point ?? visibleCenter, on: page.size),
+                            content: .image(ImageItem(asset: asset)))
+        insert(item)
+        return item.id
     }
 
     /// Text dropped or pasted from another app becomes a text box.
-    func insert(text: String, at point: CGPoint? = nil) {
+    @discardableResult
+    func insert(text: String, at point: CGPoint? = nil) -> ItemID? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return nil }
         finishEditing()
         let center = point ?? visibleCenter, width = min(280, page.size.width * 0.8)
         let height = TextLayout.height(of: text, style: tools.text, width: width)
         let left = min(max(center.x - width / 2, 0), page.size.width - width)
         let top = min(max(center.y - height / 2, 0), max(0, page.size.height - height))
-        insert(PageItem(frame: CGRect(x: left, y: top, width: width, height: height),
-                        content: .text(TextBox(text: text, style: tools.text))))
+        let item = PageItem(frame: CGRect(x: left, y: top, width: width, height: height),
+                            content: .text(TextBox(text: text, style: tools.text)))
+        insert(item)
+        return item.id
     }
 
     // MARK: Stickers
@@ -212,9 +231,11 @@ extension EditorModel {
                                                                dy: center.y - source.size.height / 2), in: source)
         let strokes = copy.edit.insertions.sorted { $0.index < $1.index }.map(\.stroke)
         let items = copy.edit.itemInsertions.sorted { $0.index < $1.index }.map(\.item)
+        let old = page
         perform(PageEdit(
             insertions: strokes.enumerated().map { .init(index: page.strokes.count + $0, stroke: $1) },
             itemInsertions: items.enumerated().map { .init(index: page.items.count + $0, item: $1) }))
+        media.motion = PageMotion.placed(items: items, strokes: strokes, from: old, to: page)
         select(items: items.map(\.id), strokes: strokes.map(\.id))
     }
 
@@ -224,6 +245,32 @@ extension EditorModel {
         let items = Set(selection.items), strokes = Set(selection.strokes)
         return Sticker(items: page.items.filter { items.contains($0.id) },
                        strokes: page.strokes.filter { strokes.contains($0.id) })
+    }
+}
+
+/// Several things added at once. Each lands a little further down and to the right, and at the
+/// end all of them are selected.
+@MainActor
+struct PlacedBatch {
+    private static let step: CGFloat = 16
+
+    private(set) var place: CGPoint
+    private var placed: [ItemID] = []
+
+    /// `start` is in page space.
+    init(at start: CGPoint) { place = start }
+
+    /// `id` is what was put at `place`. Nil when that failed.
+    mutating func add(_ id: ItemID?) {
+        guard let id else { return }
+        placed.append(id)
+        place = CGPoint(x: place.x + Self.step, y: place.y + Self.step)
+    }
+
+    /// Leaves the selection alone when the user has already moved on.
+    func finish(in model: EditorModel) {
+        guard placed.count > 1, let last = placed.last, model.selection?.items == [last] else { return }
+        model.select(items: placed.filter { model.item($0) != nil })
     }
 }
 

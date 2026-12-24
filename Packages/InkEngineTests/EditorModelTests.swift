@@ -26,6 +26,101 @@ final class EditorModelTests: XCTestCase {
         PageItem(frame: CGRect(x: x, y: y, width: 80, height: 60), content: .shape(ShapeItem(kind: .rectangle)))
     }
 
+    private func dot(_ x: Float, _ y: Float, seconds: Double) -> Stroke {
+        let points = (0...10).map { i in
+            StrokePoint(x: x, y: y, force: 0.5, altitude: 1, azimuth: 0, rollAngle: 0,
+                        timestamp: Double(i) / 10 * seconds)
+        }
+        return Stroke(style: InkStyle(tool: .ballPen, color: .black, width: 2), points: points)
+    }
+
+    func testRestingInsideALoopSelectsItsContent() throws {
+        let model = try makeModel()
+        let word = line(180, 200, to: 240, 205)
+        let loop = RichInk.stroke(RichInk.ellipse(SIMD2(210, 200), 60, 30))
+        model.inkInput(didFinish: word)
+        model.inkInput(didFinish: loop)
+        XCTAssertEqual(model.page.strokes.map(\.id), [word.id, loop.id])
+        model.inkInput(didFinish: dot(210, 215, seconds: 0.5))
+        XCTAssertEqual(model.page.strokes.map(\.id), [word.id], "the loop and the resting dot are gone")
+        XCTAssertEqual(model.selection?.strokes, [word.id])
+        XCTAssertEqual(model.tools.kind, .lasso)
+    }
+
+    func testAQuickDotInsideALoopStaysInk() throws {
+        let model = try makeModel()
+        model.inkInput(didFinish: line(180, 200, to: 240, 205))
+        model.inkInput(didFinish: RichInk.stroke(RichInk.ellipse(SIMD2(210, 200), 60, 30)))
+        model.inkInput(didFinish: dot(210, 215, seconds: 0.1))
+        XCTAssertEqual(model.page.strokes.count, 3)
+        XCTAssertNil(model.selection)
+    }
+
+    func testToolSettingsAreRemembered() throws {
+        let name = "EditorModelTests.tools"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let color = InkColor(red: 0.2, green: 0.4, blue: 0.6)
+        let model = try EditorModel(defaults: defaults)
+        model.send(.selectPen(.brushPen))
+        model.send(.editPenWidth(slot: 0, 3.5))
+        model.send(.replacePenColor(slot: 1, color))
+        model.send(.setEraser(EraserSettings(mode: .stroke, radius: 12, autoDeselect: true)))
+        model.send(.setLasso(LassoSettings(shape: .rectangle, filter: [.images, .text])))
+        model.setOption(\.scribbleToErase, false)
+        model.send(.select(.eraser))
+
+        let next = try EditorModel(defaults: defaults).tools
+        XCTAssertEqual(next.preset, model.tools.preset)
+        XCTAssertEqual(next.penStyle.color, color)
+        XCTAssertEqual(next.preset.colors.count, ToolState.inkColors.count)
+        XCTAssertEqual(next.eraser, model.tools.eraser)
+        XCTAssertEqual(next.lasso, model.tools.lasso)
+        XCTAssertFalse(next.scribbleToErase)
+        XCTAssertEqual(next.kind, .pen, "the app opens with the pen in hand")
+    }
+
+    func testMovingAndReplacingQuickColors() {
+        var tools = ToolState()
+        let old = tools.preset.colors, new = InkColor(red: 0.3, green: 0.3, blue: 0.9)
+        tools.reduce(.movePenColor(from: 0, to: 2))
+        XCTAssertEqual(tools.preset.colors, [old[1], old[2], old[0], old[3]])
+        tools.reduce(.replacePenColor(slot: 3, new))
+        XCTAssertEqual(tools.preset.colors, [old[1], old[2], old[0], new])
+        tools.reduce(.replacePenColor(slot: 0, new))
+        XCTAssertEqual(tools.preset.colors[0], old[1], "a colour is never in the row twice")
+        XCTAssertEqual(tools.penStyle.color, new)
+        tools.reduce(.movePenColor(from: 9, to: 0))
+        XCTAssertEqual(tools.preset.colors.count, 4)
+    }
+
+    func testAllTapeAtOnce() throws {
+        let model = try makeModel()
+        let word = line(100, 100, to: 200, 100)
+        for stroke in [word, line(100, 200, to: 200, 200, tool: .tape), line(100, 300, to: 200, 300, tool: .tape)] {
+            model.inkInput(didFinish: stroke)
+        }
+        XCTAssertTrue(model.hasTape)
+        model.revealAllTape()
+        XCTAssertEqual(model.page.strokes.filter(TapeEditor.isRevealed).count, 2)
+        model.hideAllTape()
+        XCTAssertEqual(model.page.strokes.filter(TapeEditor.isRevealed).count, 0)
+        model.removeAllTape()
+        XCTAssertEqual(model.page.strokes, [word])
+        XCTAssertFalse(model.hasTape)
+        model.undo()
+        XCTAssertEqual(model.page.strokes.count, 3)
+    }
+
+    func testUnreadableToolSettingsKeepTheirDefaults() throws {
+        let data = Data(#"{"pen": "?", "fingerDraws": true}"#.utf8)
+        let tools = try JSONDecoder().decode(ToolState.self, from: data)
+        var expected = ToolState()
+        expected.fingerDraws = true
+        XCTAssertEqual(tools, expected)
+    }
+
     func testWritingUndoAndRedo() throws {
         let model = try makeModel()
         let first = line(100, 100, to: 300, 100), second = line(100, 200, to: 300, 200)

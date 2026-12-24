@@ -39,8 +39,8 @@ extension PlannerDrawing {
                 drawRows(in: parts[1], count: 2)
             }
         case .handwriting:
-            let count = max(1, Int(content.height / (54 * unit)))
-            for row in split(content, columns: 1, rows: count, gap: 20 * unit) {
+            let count = max(1, Int(content.height / (76 * unit)))
+            for row in split(content, columns: 1, rows: count, gap: 34 * unit) {
                 pen.horizontal(row.minY, from: row.minX, to: row.maxX, .strong)
                 pen.horizontal(row.midY, from: row.minX, to: row.maxX)
                 pen.horizontal(row.maxY, from: row.minX, to: row.maxX, .strong)
