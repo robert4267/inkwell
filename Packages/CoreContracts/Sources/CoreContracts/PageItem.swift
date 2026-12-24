@@ -124,11 +124,24 @@ public struct TextBox: Hashable, Sendable, Codable {
     /// Sorted, within the text, and never overlapping.
     public let spans: [TextSpan]
 
+    private enum CodingKeys: CodingKey { case text, style, link, spans }
+
     public init(text: String, style: TextStyle = TextStyle(), link: ItemLink? = nil, spans: [TextSpan] = []) {
         self.text = text
         self.style = style
         self.link = link
         self.spans = spans
+    }
+}
+
+extension TextBox {
+    /// Stickers saved before spans existed have none.
+    public init(from decoder: any Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(text: try saved.decode(String.self, forKey: .text),
+                  style: try saved.decode(TextStyle.self, forKey: .style),
+                  link: try saved.decodeIfPresent(ItemLink.self, forKey: .link),
+                  spans: try saved.decodeIfPresent([TextSpan].self, forKey: .spans) ?? [])
     }
 }
 

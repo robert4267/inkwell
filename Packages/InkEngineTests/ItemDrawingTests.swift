@@ -137,6 +137,81 @@ final class ItemDrawingTests: XCTestCase {
         }
     }
 
+    private func span(_ start: Int, _ length: Int, bold: Bool = false, italic: Bool = false,
+                      color: InkColor? = nil) -> TextSpan {
+        TextSpan(start: start, length: length, isBold: bold, isItalic: italic, isUnderlined: false, color: color)
+    }
+
+    @MainActor
+    func testTextViewWrapsSpansAndListsTheSameWay() throws {
+        let string = "\u{2022} The quick brown fox jumps over the lazy dog, twice.\n12. Then it rests for a while in the "
+            + "shade\n\u{25CB} Short\n\u{2713} And here is one more item that needs two lines\nNo list, but still wrapping."
+        for family in [nil, "Georgia"] {
+            for alignment in TextStyle.Alignment.allCases {
+                let style = TextStyle(fontFamily: family, size: 15, alignment: alignment)
+                let box = TextBox(text: string, style: style,
+                                  spans: [span(6, 9, bold: true), span(30, 40, italic: true, color: Self.red)])
+                let width: CGFloat = 190
+                let item = PageItem(frame: CGRect(x: 0, y: 0, width: width, height: 10), content: .text(box))
+                let placement = try XCTUnwrap(TextLayout.placement(for: item, onDarkPaper: false))
+                let expected = TextLayout.lines(of: placement.attributedText, width: width - style.padding * 2)
+                XCTAssertEqual(placement.textFrame.height, TextLayout.height(for: box, width: width))
+
+                let view = UITextView(usingTextLayoutManager: false)
+                view.isScrollEnabled = false
+                view.textContainerInset = UIEdgeInsets(top: style.padding, left: style.padding,
+                                                       bottom: style.padding, right: style.padding)
+                view.textContainer.lineFragmentPadding = 0
+                view.layoutManager.usesFontLeading = false
+                view.attributedText = placement.attributedText
+                view.frame = placement.textFrame
+                view.layoutIfNeeded()
+                let manager = view.layoutManager
+                manager.ensureLayout(for: view.textContainer)
+                var starts: [Int] = []
+                manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) {
+                    _, _, _, glyphs, _ in
+                    starts.append(manager.characterIndexForGlyph(at: glyphs.location))
+                }
+                XCTAssertEqual(starts, expected.map(\.location), "\(family ?? "system") \(alignment)")
+            }
+        }
+    }
+
+    func testWrappedListLinesHangUnderTheText() throws {
+        let string = TextLayout.attributedString("\u{2022} one\nplain\n\u{25CB} two", style: TextStyle(), color: .black)
+        func indent(_ location: Int) throws -> CGFloat {
+            try XCTUnwrap(string.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle).headIndent
+        }
+        XCTAssertGreaterThan(try indent(0), 4)
+        XCTAssertEqual(try indent(6), 0)
+        XCTAssertGreaterThan(try indent(12), 4)
+    }
+
+    func testSpansAreKeptInOrderAndInsideTheText() {
+        let style = TextStyle(color: Self.red)
+        let tidy = TextLayout.tidy([span(8, 90, bold: true), span(0, 3, italic: true), span(3, 2, italic: true),
+                                    span(5, 2), span(20, 4, bold: true), span(-3, 5, bold: true),
+                                    span(6, 1, color: Self.red)], style: style, length: 10)
+        XCTAssertEqual(tidy, [span(0, 5, italic: true), span(8, 2, bold: true)])
+        let string = TextLayout.attributedString("0123456789", style: style, color: Self.red, spans: tidy)
+        XCTAssertEqual(TextLayout.spans(in: string, style: style), tidy)
+    }
+
+    func testSpansAreDrawn() throws {
+        let frame = CGRect(x: 20, y: 20, width: 200, height: 60)
+        let box = TextBox(text: "HH", style: TextStyle(size: 40), spans: [span(1, 1, bold: true, color: Self.red)])
+        let shot = try BackdropShot(page([PageItem(frame: frame, content: .text(box))]))
+        var reds: [Int] = [], blacks: [Int] = []
+        for y in 0..<shot.height {
+            for x in 0..<shot.width {
+                if BackdropShot.distance(shot.pixel(x, y), SIMD3(255, 0, 0)) < 30 { reds.append(x) }
+                if BackdropShot.distance(shot.pixel(x, y), SIMD3(0, 0, 0)) < 30 { blacks.append(x) }
+            }
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(reds.min()), try XCTUnwrap(blacks.max()))
+    }
+
     func testFontTraitsAndUnknownFamily() {
         let font = TextLayout.font(for: TextStyle(fontFamily: "Georgia", isBold: true, isItalic: true))
         XCTAssertEqual(font.familyName, "Georgia")

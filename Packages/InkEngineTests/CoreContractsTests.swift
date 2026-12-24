@@ -3,6 +3,14 @@ import CoreGraphics
 import XCTest
 
 final class CoreContractsTests: XCTestCase {
+    func testTextSavedBeforeSpansExistedStillLoads() throws {
+        let box = TextBox(text: "Hello", style: TextStyle(size: 20, isBold: true))
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(box)) as? [String: Any])
+        saved["spans"] = nil
+        let old = try JSONSerialization.data(withJSONObject: saved)
+        XCTAssertEqual(try JSONDecoder().decode(TextBox.self, from: old), box)
+    }
+
     private func stroke(_ points: [(Float, Float)], width: Float = 2) -> Stroke {
         Stroke(style: InkStyle(tool: .ballPen, color: .black, width: width),
                points: points.enumerated().map { i, p in

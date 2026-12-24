@@ -51,7 +51,7 @@ jobs:
       - name: Screenshots of the running app
         run: |
           xcrun simctl install booted DerivedData/Build/Products/Debug-iphonesimulator/Inkwell.app
-          for demo in writing items dark pages lasso zoom typing; do
+          for demo in writing items dark pages lasso zoom typing menu; do
             xcrun simctl launch --terminate-running-process booted app.inkwell.personal -demo $demo
             sleep 5
             xcrun simctl io booted screenshot /tmp/previews/app-$demo.png

@@ -88,17 +88,33 @@ private struct ImageOptions: View {
     let model: EditorModel
     @State private var picksPhotos = false
     @State private var picksFiles = false
+    @State private var takesPhoto = false
 
     var body: some View {
         MediaButton(label: "Photos", symbol: "photo.on.rectangle") { picksPhotos = true }
             .modifier(PictureSources(picksPhotos: $picksPhotos, picksFiles: $picksFiles,
                                      begin: { begin() }, finish: { finish() }, add: { add($0) }))
         MediaButton(label: "Files", symbol: "folder") { picksFiles = true }
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            MediaButton(label: "Take photo", symbol: "camera") { takesPhoto = true }
+                .fullScreenCover(isPresented: $takesPhoto) {
+                    CameraPicker { photo in
+                        takesPhoto = false
+                        guard let photo else { return }
+                        Task { await insert(photo) }
+                    }
+                    .ignoresSafeArea()
+                }
+        }
         MediaPasteButton(model: model)
         MediaDivider()
         MediaButton(label: "Crop", symbol: "crop") { model.media.cropping = image }
             .disabled(image == nil)
             .opacity(image == nil ? 0.35 : 1)
+    }
+
+    private func insert(_ photo: UIImage) async {
+        add(await ImageImport.prepare(photo))
     }
 
     // The batch lives in the session, because the pill may go away while pictures are read.

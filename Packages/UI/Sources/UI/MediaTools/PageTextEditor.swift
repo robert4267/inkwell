@@ -35,7 +35,10 @@ final class TextEditingView: UIView, UITextViewDelegate {
     private let ink: [Stroke]
     private let paper: Paper
     /// The item as it is now. Newer than the page.
-    private var draft: PageItem
+    private var draft: PageItem { didSet { if draft != oldValue { measure() } } }
+    /// Where the draft's text goes. Worked out once per change, not in every frame of a pinch.
+    private var placement: TextPlacement?
+    private var textArea = CGRect.zero
     /// The item does not get lower than this while typing.
     private let minimumHeight: CGFloat
     private var camera = PageTransform.identity
@@ -44,8 +47,14 @@ final class TextEditingView: UIView, UITextViewDelegate {
     private let outline = CAShapeLayer()
     private let textView = PageTextView(usingTextLayoutManager: false)
     private let keyboardProbe = LayoutProbe(frame: .zero)
-    private var appliedStyle: TextStyle?
-    private var appliedColor: InkColor?
+    /// What the text view shows.
+    private var applied: TextPlacement?
+    /// Chosen for the next letters. Holds until the caret moves.
+    private var chosen: (run: TextRun, caret: Int)?
+    /// True while this view changes the text itself.
+    private var isEditingText = false
+    /// Takes taps on checkboxes. Has no place of its own, see `hitTest`.
+    private let boxTarget = UIView()
     private var keyboardHeight: CGFloat = 0
     private var sharpening: Task<Void, Never>?
     private var isFinished = false
@@ -59,6 +68,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         ink = model.page.strokes.filter { $0.bounds?.intersects(area) == true }
         super.init(frame: .zero)
 
+        measure()
         backgroundColor = .clear
         outline.fillColor = nil
         outline.lineWidth = 1
@@ -104,9 +114,10 @@ final class TextEditingView: UIView, UITextViewDelegate {
         textView.accessibilityLabel = "Text"
         textView.onFinish = { [weak self] in self?.model.finishEditing() }
         addSubview(textView)
+        addSubview(boxTarget)
+        boxTarget.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(boxTapped)))
+        textView.text = draft.textBox?.text ?? ""
         applyStyle()
-        textView.textStorage.setAttributedString(NSAttributedString(string: draft.textBox?.text ?? "",
-                                                                    attributes: textView.typingAttributes))
         textView.selectedRange = NSRange(location: textView.textStorage.length, length: 0)
     }
 
@@ -132,6 +143,8 @@ final class TextEditingView: UIView, UITextViewDelegate {
         Task { [weak self] in
             guard let self, !self.isFinished, self.window != nil else { return }
             self.model.media.draft = self.draft
+            self.model.media.editor = self
+            self.report()
             self.textView.becomeFirstResponder()
         }
     }
@@ -154,24 +167,36 @@ final class TextEditingView: UIView, UITextViewDelegate {
 
     private func fitted(_ item: PageItem) -> PageItem { item.fittingText(minimumHeight: minimumHeight) }
 
+    private func measure() {
+        placement = TextLayout.placement(for: draft, onDarkPaper: paper.isDark)
+        textArea = placement?.textFrame ?? .zero
+    }
+
+    /// Dresses the text again when the draft was changed from outside.
     private func applyStyle() {
-        guard let placement = TextLayout.placement(for: draft, onDarkPaper: paper.isDark),
-              placement.style != appliedStyle || placement.color != appliedColor else { return }
-        appliedStyle = placement.style
-        appliedColor = placement.color
-        let attributes = TextLayout.attributes(for: placement.style, color: placement.color)
+        guard let placement, applied.map({ $0.style != placement.style || $0.color != placement.color
+            || $0.spans != placement.spans || $0.isOnDark != placement.isOnDark }) ?? true else { return }
+        applied = placement
+        chosen = nil
         let inset = placement.style.padding
         textView.textContainerInset = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
-        let storage = textView.textStorage
-        storage.beginEditing()
-        storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
-        storage.endEditing()
-        textView.typingAttributes = attributes
+        let storage = textView.textStorage, dressed = placement.attributedText
+        if dressed.length == storage.length {
+            storage.beginEditing()
+            dressed.enumerateAttributes(in: NSRange(location: 0, length: dressed.length)) { attributes, range, _ in
+                storage.setAttributes(attributes, range: range)
+            }
+            storage.endEditing()
+        }
+        dressTyping(as: runAtCaret)
+        guard window != nil else { return }
+        // SwiftUI is still updating here.
+        Task { [weak self] in self?.report() }
     }
 
     private func place() {
-        guard let placement = TextLayout.placement(for: draft, onDarkPaper: paper.isDark) else { return }
-        let area = placement.textFrame
+        guard placement != nil else { return }
+        let area = textArea
         let center = CGPoint(x: area.midX, y: area.midY).applying(draft.rotationTransform)
         let turn = CGAffineTransform(rotationAngle: draft.rotation).scaledBy(x: camera.zoom, y: camera.zoom)
         // Bounds and centre do not depend on the transform, so the text wraps in page points.
@@ -231,25 +256,193 @@ final class TextEditingView: UIView, UITextViewDelegate {
     }
 
     private func revealCaret() {
-        guard !isFinished, textView.isFirstResponder, let range = textView.selectedTextRange,
-              let placement = TextLayout.placement(for: draft, onDarkPaper: paper.isDark) else { return }
+        guard !isFinished, textView.isFirstResponder, let range = textView.selectedTextRange else { return }
         let caret = textView.caretRect(for: range.end)
         guard caret.minX.isFinite, caret.minY.isFinite, !caret.isNull else { return }
-        let area = placement.textFrame
-        model.viewport.reveal(caret.offsetBy(dx: area.minX, dy: area.minY).applying(draft.rotationTransform))
+        model.viewport.reveal(caret.offsetBy(dx: textArea.minX, dy: textArea.minY).applying(draft.rotationTransform))
     }
 
     // MARK: Typing
 
     func textViewDidChange(_ textView: UITextView) {
+        if !isEditingText { textChanged() }
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard !isEditingText, !isFinished, window != nil else { return }
+        if chosen?.caret != textView.selectedRange.location || textView.selectedRange.length > 0 { chosen = nil }
+        report()
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard text == "\n", !isEditingText, textView.markedTextRange == nil,
+              let edit = TextLists.newLine(in: textView.text ?? "", at: range) else { return true }
+        perform([edit], selecting: NSRange(location: edit.range.location + edit.text.utf16.count, length: 0))
+        textChanged()
+        return false
+    }
+
+    /// Reads everything back from the text view.
+    private func textChanged() {
         guard !isFinished, let box = draft.textBox else { return }
-        draft = fitted(draft.withTextBox(box.with(text: textView.text ?? "")))
-        model.media.draft = draft
-        if textView.textStorage.length == 0, let appliedStyle, let appliedColor {
-            textView.typingAttributes = TextLayout.attributes(for: appliedStyle, color: appliedColor)
+        let storage = textView.textStorage
+        // Text that is still being composed, or taken back by undo, must not be touched.
+        let isUndoing = textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true
+        if textView.markedTextRange == nil, !isUndoing {
+            let edits = TextLists.renumber(textView.text ?? "", after: box.text)
+            if !edits.isEmpty { perform(edits, selecting: TextLists.moved(textView.selectedRange, by: edits)) }
         }
+        if textView.markedTextRange == nil { TextLayout.alignListItems(in: storage) }
+        draft = fitted(draft.withTextBox(TextBox(text: textView.text ?? "", style: box.style, link: box.link,
+                                                 spans: TextLayout.spans(in: storage, style: box.style))))
+        applied = placement
+        if storage.length == 0 { dressTyping(as: nil) }
+        model.media.draft = draft
+        report()
         place()
         revealCaret()
+    }
+
+    /// Goes through the text view, not its storage, so that undo stays right.
+    private func perform(_ edits: [TextEdit], selecting selection: NSRange) {
+        isEditingText = true
+        defer { isEditingText = false }
+        for edit in edits.reversed() {
+            guard let start = textView.position(from: textView.beginningOfDocument, offset: edit.range.location),
+                  let end = textView.position(from: start, offset: edit.range.length),
+                  let range = textView.textRange(from: start, to: end) else { continue }
+            let look = run(near: edit.range.location)
+            dressTyping(as: look)
+            textView.replace(range, withText: edit.text)
+            dress(NSRange(location: edit.range.location, length: edit.text.utf16.count), as: look)
+        }
+        textView.selectedRange = selection
+        dressTyping(as: runAtCaret)
+    }
+
+    // MARK: Looks
+
+    private var typingRun: TextRun? { chosen?.run ?? runAtCaret }
+
+    private var runAtCaret: TextRun? { run(near: textView.selectedRange.location) }
+
+    /// The look that text typed at `location` gets: that of the letter before it, or of the one after
+    /// it at the start of a paragraph.
+    private func run(near location: Int) -> TextRun? {
+        let storage = textView.textStorage, text = storage.string as NSString
+        guard text.length > 0 else { return nil }
+        func isBreak(_ i: Int) -> Bool { text.character(at: i) == 10 }
+        var place = min(max(location - 1, 0), text.length - 1)
+        if location > 0, location < text.length, isBreak(location - 1), !isBreak(location) { place = location }
+        return storage.attribute(.textRun, at: place, effectiveRange: nil) as? TextRun
+    }
+
+    private func dressTyping(as run: TextRun?) {
+        guard let placement else { return }
+        textView.typingAttributes = placement.attributes(for: run)
+    }
+
+    private func dress(_ range: NSRange, as run: TextRun?) {
+        guard let placement, range.length > 0, NSMaxRange(range) <= textView.textStorage.length else { return }
+        // The paragraph keeps its indent until lists are aligned again.
+        var attributes = placement.attributes(for: run)
+        attributes[.paragraphStyle] = textView.textStorage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil)
+            ?? attributes[.paragraphStyle]
+        textView.textStorage.setAttributes(attributes, range: range)
+    }
+
+    /// Changes the selected letters, or else the ones typed next. False when there is no text yet,
+    /// so that the whole box should change.
+    func change(_ look: TextLook) -> Bool {
+        guard !isFinished, let box = draft.textBox, textView.textStorage.length > 0 else { return false }
+        let range = textView.selectedRange
+        guard range.length > 0 else {
+            var run = typingRun ?? TextRun(box.style)
+            look.apply(to: &run)
+            chosen = (run, range.location)
+            dressTyping(as: run)
+            report()
+            return true
+        }
+        var changed: [(range: NSRange, run: TextRun)] = []
+        textView.textStorage.enumerateAttribute(.textRun, in: range) { value, part, _ in
+            var run = value as? TextRun ?? TextRun(box.style)
+            look.apply(to: &run)
+            changed.append((part, run))
+        }
+        textView.textStorage.beginEditing()
+        // One paragraph style per piece would spread the first indent over all of them.
+        for (part, run) in changed { dressLetters(part, as: run) }
+        textView.textStorage.endEditing()
+        textChanged()
+        return true
+    }
+
+    /// Like `dress`, for a range that may cover several paragraphs.
+    private func dressLetters(_ range: NSRange, as run: TextRun) {
+        guard let placement else { return }
+        var attributes = placement.attributes(for: run)
+        attributes[.paragraphStyle] = nil
+        textView.textStorage.removeAttribute(.underlineStyle, range: range)
+        textView.textStorage.addAttributes(attributes, range: range)
+    }
+
+    /// Tells the option pill what is in hand.
+    private func report() {
+        guard !isFinished, let box = draft.textBox else { return }
+        let selection = textView.selectedRange, text = textView.text ?? ""
+        var look: TextRun?
+        if selection.length > 0, NSMaxRange(selection) <= textView.textStorage.length {
+            textView.textStorage.enumerateAttribute(.textRun, in: selection) { value, _, _ in
+                let run = value as? TextRun ?? TextRun(box.style)
+                guard var all = look else {
+                    look = run
+                    return
+                }
+                all.isBold = all.isBold && run.isBold
+                all.isItalic = all.isItalic && run.isItalic
+                all.isUnderlined = all.isUnderlined && run.isUnderlined
+                look = all
+            }
+        }
+        let new = TypingState(look: look ?? typingRun ?? TextRun(box.style), list: TextLists.kind(in: text, at: selection))
+        if model.media.typing != new { model.media.typing = new }
+    }
+
+    // MARK: Lists
+
+    func toggleList(_ kind: ListKind) {
+        guard !isFinished else { return }
+        let selection = textView.selectedRange
+        let edits = TextLists.toggle(kind, in: textView.text ?? "", at: selection)
+        perform(edits, selecting: TextLists.moved(selection, by: edits))
+        textChanged()
+    }
+
+    /// Start of the paragraph whose checkbox is at `point`.
+    private func checkbox(at point: CGPoint) -> Int? {
+        let text = textView.text ?? "", place = convert(point, to: textView)
+        let manager = textView.layoutManager, inset = textView.textContainerInset
+        // Easier to hit on its free side.
+        let extra = 16 / camera.zoom
+        for (paragraph, marker) in TextLists.items(in: text) {
+            guard case .box = marker else { continue }
+            let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: paragraph.location, length: marker.length),
+                                            actualCharacterRange: nil)
+            let box = manager.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
+                .offsetBy(dx: inset.left, dy: inset.top)
+            if CGRect(x: box.minX - extra, y: box.minY, width: box.width + extra, height: box.height).contains(place) {
+                return paragraph.location
+            }
+        }
+        return nil
+    }
+
+    @objc private func boxTapped(_ recognizer: UITapGestureRecognizer) {
+        guard !isFinished, let start = checkbox(at: recognizer.location(in: self)),
+              let edit = TextLists.tick(in: textView.text ?? "", at: start) else { return }
+        perform([edit], selecting: textView.selectedRange)
+        textChanged()
     }
 
     /// Called through `EditorModel.finishEditing()`.
@@ -260,6 +453,8 @@ final class TextEditingView: UIView, UITextViewDelegate {
         isFinished = true
         sharpening?.cancel()
         model.commitEditor = nil
+        model.media.editor = nil
+        model.media.typing = nil
         if let latest = model.media.draft, latest.id == draft.id { draft = fitted(latest) }
         model.media.draft = nil
         model.keyboardInset = 0
@@ -273,6 +468,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
     // MARK: Touches
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if self.point(inside: point, with: event), !isFinished, checkbox(at: point) != nil { return boxTarget }
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
     }

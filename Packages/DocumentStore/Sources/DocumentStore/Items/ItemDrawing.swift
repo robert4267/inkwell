@@ -81,7 +81,7 @@ struct ItemDrawing {
                 TextLayout.draw(placement, color: InkColor(red: 0, green: 0, blue: 0, alpha: 0.3),
                                 offset: CGVector(dx: 0.8, dy: 1.2), visible: visible, in: context)
             }
-            TextLayout.draw(placement, color: placement.color, visible: visible, in: context)
+            TextLayout.draw(placement, visible: visible, in: context)
         }
         // The border lies inside the frame.
         let width = min(style.borderWidth, item.frame.width / 2, item.frame.height / 2)
@@ -146,7 +146,7 @@ struct ItemDrawing {
             }
         }
         if let placement = TextLayout.placement(for: item, onDarkPaper: isDark) {
-            TextLayout.draw(placement, color: placement.color, visible: visible, in: context)
+            TextLayout.draw(placement, visible: visible, in: context)
         }
     }
 
@@ -155,7 +155,7 @@ struct ItemDrawing {
             draw(.note, under: item.frame, radius: Self.noteRadius, turn: item.rotation)
             fill(roundedPath(item.frame, radius: Self.noteRadius), note.color)
             if let placement = TextLayout.placement(for: item, onDarkPaper: isDark) {
-                TextLayout.draw(placement, color: placement.color, visible: visible, in: context)
+                TextLayout.draw(placement, visible: visible, in: context)
             }
             return
         }

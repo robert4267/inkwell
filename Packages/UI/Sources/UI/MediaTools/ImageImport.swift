@@ -72,6 +72,13 @@ enum ImageImport {
         return await prepare(data, largestSide: largestSide)
     }
 
+    /// A photo just taken. The file remembers which way up it is, so it takes the same path as the others.
+    static func prepare(_ photo: UIImage) async -> PageAsset? {
+        await Task.detached(priority: .userInitiated) { () -> PageAsset? in
+            photo.jpegData(compressionQuality: 0.95).flatMap { ImageImport.asset(from: $0) }
+        }.value
+    }
+
     /// At most 60% of the page in each direction, never enlarged, and kept on the page.
     static func frame(for size: CGSize, around center: CGPoint, on page: CGSize) -> CGRect {
         guard size.width > 0, size.height > 0 else { return CGRect(origin: center, size: .zero) }

@@ -620,7 +620,7 @@ extension EditorModel: InkInputDelegate {
                     ? point ?? CGPoint(x: viewSize.width / 2, y: viewSize.height / 2) : nil
             }
         case .showPageMenu(let point):
-            guard editingItem == nil, palette == nil else { return }
+            guard editingItem == nil, palette == nil, !tools.isReadOnly else { return }
             pageMenu = point
         case .togglePerformanceHUD: showsPerformance.toggle()
         case .toggleGhostOverlay: showsGhostOverlay.toggle()

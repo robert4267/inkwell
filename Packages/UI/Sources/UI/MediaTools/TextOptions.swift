@@ -1,7 +1,8 @@
 import CoreContracts
+import DocumentStore
 import SwiftUI
 
-/// Font, size, emphasis, alignment, colour, box style, page typing and links.
+/// Font, size, emphasis, alignment, lists, colour, box style, page typing and links.
 struct TextOptions: View {
     let model: EditorModel
     @State private var stylesBox = false
@@ -19,10 +20,11 @@ struct TextOptions: View {
         fontMenu(style)
         sizeStepper(style)
         MediaDivider()
-        emphasis(style)
+        emphasis(model.currentLook)
         alignmentMenu(style)
+        listMenu
         MediaDivider()
-        colorChoice(style)
+        colorChoice(model.currentLook.color ?? style.color)
         MediaDivider()
         extras
     }
@@ -57,14 +59,30 @@ struct TextOptions: View {
     }
 
     @ViewBuilder
-    private func emphasis(_ style: TextStyle) -> some View {
-        MediaButton(label: "Bold", symbol: "bold", isOn: style.isBold) { model.changeTextStyle { $0.isBold.toggle() } }
-        MediaButton(label: "Italic", symbol: "italic", isOn: style.isItalic) {
-            model.changeTextStyle { $0.isItalic.toggle() }
+    private func emphasis(_ look: TextRun) -> some View {
+        MediaButton(label: "Bold", symbol: "bold", isOn: look.isBold) { model.changeLook(.bold(!look.isBold)) }
+        MediaButton(label: "Italic", symbol: "italic", isOn: look.isItalic) { model.changeLook(.italic(!look.isItalic)) }
+        MediaButton(label: "Underline", symbol: "underline", isOn: look.isUnderlined) {
+            model.changeLook(.underlined(!look.isUnderlined))
         }
-        MediaButton(label: "Underline", symbol: "underline", isOn: style.isUnderlined) {
-            model.changeTextStyle { $0.isUnderlined.toggle() }
+    }
+
+    private var listMenu: some View {
+        let current = model.currentList
+        return Menu {
+            ForEach(ListKind.allCases, id: \.self) { kind in
+                Toggle(kind.name, systemImage: kind.symbol, isOn: Binding(
+                    get: { current == kind }, set: { _ in model.toggleList(kind) }))
+            }
+        } label: {
+            MediaIcon(symbol: (current ?? .bullets).symbol)
+                .foregroundStyle(current == nil ? Color.primary : Color(uiColor: .mediaAccent))
         }
+        .buttonStyle(.plain)
+        .disabled(model.textTarget == nil)
+        .opacity(model.textTarget == nil ? 0.35 : 1)
+        .accessibilityLabel("List")
+        .accessibilityValue(current?.name ?? "None")
     }
 
     private func alignmentMenu(_ style: TextStyle) -> some View {
@@ -91,13 +109,11 @@ struct TextOptions: View {
     }
 
     @ViewBuilder
-    private func colorChoice(_ style: TextStyle) -> some View {
-        MediaColorRow(colors: Self.colors, current: style.color, isInk: true) { color in
-            model.changeTextStyle { $0.color = color }
-        }
-        MediaColorButton(label: "Text colour", color: style.color, isInk: true,
-                         showsPlus: Self.colors.contains(style.color)) { color in
-            if let color { model.changeTextStyle { $0.color = color } }
+    private func colorChoice(_ current: InkColor) -> some View {
+        MediaColorRow(colors: Self.colors, current: current, isInk: true) { model.changeLook(.color($0)) }
+        MediaColorButton(label: "Text colour", color: current, isInk: true,
+                         showsPlus: Self.colors.contains(current)) { color in
+            if let color { model.changeLook(.color(color)) }
         }
     }
 

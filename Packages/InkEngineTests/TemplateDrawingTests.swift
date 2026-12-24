@@ -169,8 +169,8 @@ final class TemplateDrawingTests: XCTestCase {
                      .piano, .guitarTab] {
             for preset in PageSize.presets {
                 let size = preset.size(landscape: true)
-                let changed = try XCTUnwrap(try BackdropShot(page(kind, size))
-                    .changes(from: try BackdropShot(page(.blank, size))))
+                let changed = try XCTUnwrap(try BackdropShot(page(kind, size), scale: 1)
+                    .changes(from: try BackdropShot(page(.blank, size), scale: 1)))
                 XCTAssertEqual(changed.minX, size.width - changed.maxX, accuracy: 1.1, "\(kind) \(preset.name)")
                 XCTAssertGreaterThan(changed.minX, 2)
             }

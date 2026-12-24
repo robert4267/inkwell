@@ -29,9 +29,17 @@ enum EditorDemo {
             model.ruler = .level(at: CGPoint(x: 300, y: 330), zoom: 1)
         case "typing":
             model.send(.select(.text))
-            model.insert(PageItem(frame: CGRect(x: 60, y: 420, width: 300, height: 60),
-                                  content: .text(TextBox(text: "Typed right on the page", style: TextStyle()))),
+            model.insert(PageItem(frame: CGRect(x: 60, y: 400, width: 260, height: 60),
+                                  content: .text(TextBox(text: """
+                                      Typed right on the page
+                                      \u{2022} a point that is long enough to go on in a second line
+                                      1. first
+                                      \u{25CB} to do
+                                      \u{2713} done
+                                      """, spans: [TextSpan(start: 0, length: 5, isBold: true, isItalic: false,
+                                                            isUnderlined: true, color: ToolState.inkColors[1])]))),
                          editsText: true)
+        case "menu": model.pageMenu = CGPoint(x: 250, y: 420)
         default: break
         }
     }

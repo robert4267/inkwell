@@ -113,7 +113,11 @@ extension TextBox {
     func recolored(_ color: InkColor) -> TextBox {
         var style = self.style
         style.color = color
-        return TextBox(text: text, style: style, link: link, spans: spans)
+        let plain = spans.map {
+            TextSpan(start: $0.start, length: $0.length, isBold: $0.isBold, isItalic: $0.isItalic,
+                     isUnderlined: $0.isUnderlined)
+        }
+        return TextBox(text: text, style: style, link: link, spans: plain)
     }
 }
 

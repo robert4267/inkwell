@@ -10,6 +10,10 @@ import Observation
 final class MediaSession {
     /// The item being typed in, as it looks right now.
     var draft: PageItem?
+    /// What is selected inside that item's text, or the look of what is typed next.
+    var typing: TypingState?
+    /// Open while an item's text is typed.
+    @ObservationIgnored weak var editor: TextEditingView?
     /// Image being cropped.
     var cropping: ItemID?
     /// A line whose end is being dragged.
@@ -49,6 +53,11 @@ final class MediaSession {
     private func storePresets() {
         defaults.set(try? JSONEncoder().encode(textPresets), forKey: Self.presetsKey)
     }
+}
+
+struct TypingState: Equatable {
+    var look: TextRun
+    var list: ListKind?
 }
 
 /// Things the option pill and the selection menu do to the page.
@@ -96,13 +105,58 @@ extension EditorModel {
         }
         send(.setText(style))
         guard selectedItems.contains(where: { $0.textBox != nil }) else { return }
-        changeSelected { item in
-            guard let box = item.textBox else { return item }
+        changeSelectedText { box in
             var style = box.style
             change(&style)
-            let new = item.withTextBox(box.with(style: style))
+            return box.with(style: style)
+        }
+    }
+
+    private func changeSelectedText(_ change: (TextBox) -> TextBox) {
+        changeSelected { item in
+            guard let box = item.textBox else { return item }
+            let new = item.withTextBox(change(box))
             if case .text = item.content { return new.fittingText(minimumHeight: item.chosenHeight) }
             return new
+        }
+    }
+
+    /// Bold, italic, underline and colour as the option pill shows them. The colour is never nil.
+    var currentLook: TextRun {
+        var look = media.typing?.look ?? TextRun(currentTextStyle)
+        look.color = look.color ?? currentTextStyle.color
+        return look
+    }
+
+    /// Changes what is selected inside the text, or what is typed next. Without typing, whole boxes.
+    func changeLook(_ look: TextLook) {
+        if media.editor?.change(look) == true { return }
+        if media.draft != nil {
+            changeTextStyle { look.apply(to: &$0) }
+            return
+        }
+        var style = currentTextStyle
+        look.apply(to: &style)
+        send(.setText(style))
+        guard selectedItems.contains(where: { $0.textBox != nil }) else { return }
+        changeSelectedText { $0.with(look) }
+    }
+
+    /// The list all paragraphs in hand belong to.
+    var currentList: ListKind? {
+        if media.draft != nil { return media.typing?.list }
+        return textTarget?.textBox.flatMap { TextLists.kind(in: $0.text) }
+    }
+
+    /// Turns the paragraphs in hand into a list, or back when they are one already.
+    func toggleList(_ kind: ListKind) {
+        if let editor = media.editor { return editor.toggleList(kind) }
+        guard let item = singleItem, let box = item.textBox else { return }
+        let new = item.withTextBox(box.applying(TextLists.toggle(kind, in: box.text)))
+        if case .text = item.content {
+            replace(new.fittingText(minimumHeight: item.chosenHeight))
+        } else {
+            replace(new)
         }
     }
 
@@ -217,6 +271,14 @@ extension EditorModel {
                             content: .text(TextBox(text: text, style: tools.text)))
         insert(item)
         return item.id
+    }
+
+    /// Selects everything on the page.
+    func selectAll() {
+        guard !page.items.isEmpty || !page.strokes.isEmpty else { return }
+        finishEditing()
+        send(.select(.lasso))
+        select(items: page.items.map(\.id), strokes: page.strokes.map(\.id))
     }
 
     // MARK: Stickers

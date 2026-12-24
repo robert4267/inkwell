@@ -17,6 +17,7 @@ struct CanvasOverlays: View {
             SelectionLayer(model: model)
             TextEditingLayer(model: model)
             SelectionMenuLayer(model: model)
+            PageMenuLayer(model: model)
             CropLayer(model: model)
         }
         .modifier(MediaProblemAlert(model: model))
