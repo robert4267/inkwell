@@ -49,6 +49,7 @@ jobs:
         run: |
           if grep -E '(Packages|App)/.*warning:' test.log; then exit 1; fi
       - name: Screenshots of the running app
+        if: ${{ !cancelled() }}
         run: |
           xcrun simctl install booted DerivedData/Build/Products/Debug-iphonesimulator/Inkwell.app
           for demo in writing items dark pages lasso zoom typing menu; do

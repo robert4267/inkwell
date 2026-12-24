@@ -24,3 +24,11 @@
 - A layout must not derive its size from the proposed height alone. SwiftUI proposes the result again, which shrank the zoom window twice. The available height is passed in.
 - Ink on a sticky note moves into the note when it collapses and back when it opens, so nothing is left on the page.
 - The test job fails on any compiler warning. Debug builds take a screenshot per `-demo` state. Look at each one, because several layout faults passed all tests.
+
+## Motion round and additions (after build 19)
+- All SwiftUI motion uses the curves in `Motion.swift`, and Reduce Motion is handled there. Views that follow the camera never animate implicitly.
+- The canvas is never resized frame by frame. When the page panel docks, the canvas slides and is resized once while the panel covers the edge.
+- One transform per display refresh while the page moves. Scroll callbacks used to start a frame each, which filled the drawable queue.
+- `CALayer.contentsGravity` names the top as maximum Y. Use the view's `contentMode` instead.
+- Tool settings are saved as one JSON value and read field by field, so a new setting never resets the others. Decoders of anything already saved need defaults for new keys (`TextBox.spans` would have emptied the sticker library).
+- List markers are plain text. Hanging indents are measured from the marker, the same way for drawing and for the text view.

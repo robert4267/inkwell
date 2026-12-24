@@ -84,19 +84,25 @@ final class TextListTests: XCTestCase {
         XCTAssertEqual(box.with(style: larger).spans, box.spans)
     }
 
-    /// The editor relies on these two habits of the text view.
-    func testTypedLettersKeepTheirRun() {
-        let view = UITextView(usingTextLayoutManager: false)
-        view.allowsEditingTextAttributes = false
-        view.text = "ab"
-        view.selectedRange = NSRange(location: 2, length: 0)
-        var run = TextRun(TextStyle())
-        run.isBold = true
-        view.typingAttributes = [.textRun: run, .font: UIFont.boldSystemFont(ofSize: 16)]
-        view.insertText("c")
-        XCTAssertEqual(view.textStorage.attribute(.textRun, at: 2, effectiveRange: nil) as? TextRun, run)
-        view.insertText("d")
-        XCTAssertEqual(view.textStorage.attribute(.textRun, at: 3, effectiveRange: nil) as? TextRun, run)
+    func testLettersTypedAfterChoosingBoldAreBold() throws {
+        let model = try EditorModel()
+        model.layout(in: CGSize(width: 820, height: 1046))
+        let item = PageItem(frame: CGRect(x: 40, y: 40, width: 200, height: 40), content: .text(TextBox(text: "ab")))
+        model.insert(item)
+        let editor = TextEditingView(model: model, item: item)
+        let view = try XCTUnwrap(editor.subviews.compactMap { $0 as? UITextView }.first)
+        XCTAssertTrue(editor.change(.bold(true)))
+        for letter in ["c", "d"] {
+            // What the keyboard does.
+            let place = view.selectedRange
+            XCTAssertTrue(editor.textView(view, shouldChangeTextIn: place, replacementText: letter))
+            view.insertText(letter)
+            editor.textViewDidChange(view)
+        }
+        XCTAssertEqual(model.media.draft?.textBox?.text, "abcd")
+        XCTAssertEqual(model.media.draft?.textBox?.spans, [bold(2, 2)])
+        let font = view.textStorage.attribute(.font, at: 3, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(font?.fontDescriptor.symbolicTraits.contains(.traitBold), true)
     }
 
     func testSelectAllTakesEverything() throws {

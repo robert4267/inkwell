@@ -56,6 +56,8 @@ final class TextEditingView: UIView, UITextViewDelegate {
     /// Takes taps on checkboxes. Has no place of its own, see `hitTest`.
     private let boxTarget = UIView()
     private var keyboardHeight: CGFloat = 0
+    /// The letters about to be typed and their look, when it differs from the box.
+    private var typed: (run: TextRun, range: NSRange)?
     private var sharpening: Task<Void, Never>?
     private var isFinished = false
 
@@ -275,11 +277,22 @@ final class TextEditingView: UIView, UITextViewDelegate {
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        typed = isEditingText ? nil : typingRun.map { ($0, NSRange(location: range.location, length: text.utf16.count)) }
         guard text == "\n", !isEditingText, textView.markedTextRange == nil,
               let edit = TextLists.newLine(in: textView.text ?? "", at: range) else { return true }
         perform([edit], selecting: NSRange(location: edit.range.location + edit.text.utf16.count, length: 0))
         textChanged()
         return false
+    }
+
+    /// Text views do not always give typed letters our own attribute.
+    private func dressTyped() {
+        defer { typed = nil }
+        let storage = textView.textStorage
+        guard let (run, range) = typed, NSMaxRange(range) <= storage.length else { return }
+        var plain: [NSRange] = []
+        storage.enumerateAttribute(.textRun, in: range) { value, part, _ in if value == nil { plain.append(part) } }
+        for part in plain { dress(part, as: run) }
     }
 
     /// Reads everything back from the text view.
@@ -289,6 +302,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         // Text that is still being composed, or taken back by undo, must not be touched.
         let isUndoing = textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true
         if textView.markedTextRange == nil, !isUndoing {
+            dressTyped()
             let edits = TextLists.renumber(textView.text ?? "", after: box.text)
             if !edits.isEmpty { perform(edits, selecting: TextLists.moved(textView.selectedRange, by: edits)) }
         }
