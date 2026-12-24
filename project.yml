@@ -60,6 +60,8 @@ targets:
       - target: Inkwell
       - package: CoreContracts
       - package: InkEngine
+      - package: DocumentStore
+      - package: UI
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
