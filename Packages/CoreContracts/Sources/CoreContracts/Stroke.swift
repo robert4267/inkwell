@@ -64,6 +64,18 @@ public struct InkColor: Hashable, Sendable, Codable {
     }
 
     public static let black = InkColor(red: 0, green: 0, blue: 0)
+    public static let white = InkColor(red: 1, green: 1, blue: 1)
+
+    /// Rough perceived brightness, 0...1.
+    public var luminance: Float { 0.299 * red + 0.587 * green + 0.114 * blue }
+
+    /// The colour to draw with. Near-black ink turns light on dark paper and near-white ink turns
+    /// dark on light paper, so writing stays readable when the paper changes. Stored ink never changes.
+    public func adapted(toDarkPaper dark: Bool) -> InkColor {
+        let spread = max(red, green, blue) - min(red, green, blue)
+        guard spread < 0.12, dark ? luminance < 0.25 : luminance > 0.85 else { return self }
+        return InkColor(red: 1 - red, green: 1 - green, blue: 1 - blue, alpha: alpha)
+    }
 }
 
 public struct InkStyle: Hashable, Sendable, Codable {

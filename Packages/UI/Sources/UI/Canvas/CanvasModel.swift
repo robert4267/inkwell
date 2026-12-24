@@ -10,7 +10,7 @@ final class CanvasModel {
     private(set) var tool: ActiveTool
     private(set) var ink: InkStyle
     private(set) var eraser = EraserSettings()
-    private(set) var paper = PaperColor.white
+    private(set) var paper = Paper()
     private(set) var canUndo = false
     private(set) var canRedo = false
     private(set) var hover: HoverPreview?
@@ -63,7 +63,7 @@ final class CanvasModel {
 
     func select(_ item: Palette.Tool) {
         saved[ink.tool] = ink
-        select(saved[item.tool] ?? InkStyle(tool: item.tool, color: paper.defaultInk, width: item.width))
+        select(saved[item.tool] ?? InkStyle(tool: item.tool, color: .black, width: item.width))
     }
 
     func select(_ settings: EraserSettings) {
@@ -79,16 +79,7 @@ final class CanvasModel {
     }
 
     func togglePaper() {
-        let old = paper.defaultInk
-        paper = paper == .dark ? .white : .dark
-        page = PageDocument(id: page.id, size: page.size, paper: paper, strokes: page.strokes)
-        renderer.enqueuePage(page, change: .reload)
-        // Keep default-coloured pens visible on the new paper.
-        let new = paper.defaultInk
-        saved = saved.mapValues { $0.color == old ? $0.with(color: new) : $0 }
-        guard ink.color == old else { return }
-        ink = ink.with(color: new)
-        if !isErasing { setTool(.ink(ink)) }
+        perform(page.changingPaper(to: Paper(color: paper.isDark ? .white : .dark, template: paper.template)))
     }
 
     // MARK: Page
@@ -107,6 +98,7 @@ final class CanvasModel {
 
     private func apply(_ edit: PageEdit) {
         page = page.applying(edit)
+        paper = page.paper
         index.apply(edit)
         renderer.enqueuePage(page, change: .edited(edit))
     }
@@ -169,6 +161,9 @@ extension CanvasModel: InkInputDelegate {
         }
     }
 
+    func inkInput(didTrace path: [CGPoint], phase: InputPhase) {}
+    func inkInput(didTapAt point: CGPoint) {}
+
     func inkInput(didHover preview: HoverPreview?) { hover = preview }
 
     func inkInput(didRequest command: InkCommand) {
@@ -193,8 +188,4 @@ extension InkStyle {
                  stabilization: stabilization, reactsToRoll: reactsToRoll,
                  adjustsWidthBySpeed: adjustsWidthBySpeed)
     }
-}
-
-extension PaperColor {
-    var defaultInk: InkColor { self == .dark ? Palette.white : .black }
 }

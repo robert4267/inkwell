@@ -12,10 +12,13 @@ public struct UndoStack: Sendable {
         }
 
         private static func size(of edit: PageEdit) -> Int {
-            (edit.removals + edit.insertions).reduce(0) {
+            let strokes = (edit.removals + edit.insertions).reduce(0) {
                 $0 + MemoryLayout<PageEdit.Placed>.stride
                     + $1.stroke.points.count * MemoryLayout<StrokePoint>.stride
             }
+            // Image and PDF bytes are shared with the page, so they are not counted.
+            let items = edit.itemRemovals.count + edit.itemInsertions.count
+            return strokes + items * MemoryLayout<PageEdit.PlacedItem>.stride
         }
     }
 
@@ -106,6 +109,8 @@ public struct UndoStack: Sendable {
             placed.stroke.id == revised.id
                 ? PageEdit.Placed(index: placed.index, stroke: revised) : placed
         }
-        return PageEdit(removals: edit.removals.map(swap), insertions: edit.insertions.map(swap))
+        return PageEdit(removals: edit.removals.map(swap), insertions: edit.insertions.map(swap),
+                        itemRemovals: edit.itemRemovals, itemInsertions: edit.itemInsertions,
+                        paper: edit.paper)
     }
 }

@@ -1,24 +1,21 @@
 import CoreGraphics
 
-public enum PaperColor: UInt8, Sendable, Codable, CaseIterable {
-    case white = 1
-    case cream = 2
-    case dark = 3
-}
-
 /// An immutable page snapshot. Edits produce a new value.
 public struct PageDocument: Identifiable, Equatable, Sendable, Codable {
     public let id: PageID
     public let size: CGSize
-    public let paper: PaperColor
+    public let paper: Paper
+    /// Back-to-front order. All of them lie below the ink.
+    public let items: [PageItem]
     /// Back-to-front order.
     public let strokes: [Stroke]
 
-    public init(id: PageID = PageID(), size: CGSize, paper: PaperColor = .white,
-                strokes: [Stroke] = []) {
+    public init(id: PageID = PageID(), size: CGSize, paper: Paper = Paper(),
+                items: [PageItem] = [], strokes: [Stroke] = []) {
         self.id = id
         self.size = size
         self.paper = paper
+        self.items = items
         self.strokes = strokes
     }
 
@@ -32,16 +29,45 @@ public struct PageDocument: Identifiable, Equatable, Sendable, Codable {
         for i in edit.insertions.sorted(by: { $0.index < $1.index }) {
             result.insert(i.stroke, at: i.index)
         }
-        return PageDocument(id: id, size: size, paper: paper, strokes: result)
+        var newItems = items
+        for r in edit.itemRemovals.sorted(by: { $0.index > $1.index }) {
+            precondition(newItems[r.index].id == r.item.id, "edit does not match this page")
+            newItems.remove(at: r.index)
+        }
+        for i in edit.itemInsertions.sorted(by: { $0.index < $1.index }) {
+            newItems.insert(i.item, at: i.index)
+        }
+        return PageDocument(id: id, size: size, paper: edit.paper?.after ?? paper,
+                            items: newItems, strokes: result)
     }
 
     /// The edit that puts `stroke` on top.
     public func appending(_ stroke: Stroke) -> PageEdit {
         PageEdit(insertions: [.init(index: strokes.count, stroke: stroke)])
     }
+
+    /// The edit that puts `item` above the other items.
+    public func appending(_ item: PageItem) -> PageEdit {
+        PageEdit(itemInsertions: [.init(index: items.count, item: item)])
+    }
+
+    /// The edit that swaps in new versions of items already on the page, matched by ID.
+    public func replacing(_ changed: [PageItem]) -> PageEdit {
+        var removals: [PageEdit.PlacedItem] = [], insertions: [PageEdit.PlacedItem] = []
+        for item in changed {
+            guard let i = items.firstIndex(where: { $0.id == item.id }), items[i] != item else { continue }
+            removals.append(.init(index: i, item: items[i]))
+            insertions.append(.init(index: i, item: item))
+        }
+        return PageEdit(itemRemovals: removals, itemInsertions: insertions)
+    }
+
+    public func changingPaper(to new: Paper) -> PageEdit {
+        new == paper ? PageEdit() : PageEdit(paper: .init(before: paper, after: new))
+    }
 }
 
-/// A reversible stroke-level delta that keeps back-to-front order.
+/// A reversible delta that keeps back-to-front order.
 /// A pixel-eraser split removes one stroke and inserts its pieces in the same place.
 public struct PageEdit: Equatable, Sendable {
     public struct Placed: Equatable, Sendable {
@@ -53,17 +79,50 @@ public struct PageEdit: Equatable, Sendable {
         }
     }
 
-    /// Indices refer to the page before the edit.
-    public let removals: [Placed]
-    /// Indices refer to the page after the edit.
-    public let insertions: [Placed]
-
-    public init(removals: [Placed] = [], insertions: [Placed] = []) {
-        self.removals = removals
-        self.insertions = insertions
+    public struct PlacedItem: Equatable, Sendable {
+        public let index: Int
+        public let item: PageItem
+        public init(index: Int, item: PageItem) {
+            self.index = index
+            self.item = item
+        }
     }
 
-    public var isEmpty: Bool { removals.isEmpty && insertions.isEmpty }
+    public struct PaperChange: Equatable, Sendable {
+        public let before: Paper
+        public let after: Paper
+        public init(before: Paper, after: Paper) {
+            self.before = before
+            self.after = after
+        }
+    }
+
+    /// Removal indices refer to the page before the edit, insertion indices to the page after.
+    public let removals: [Placed]
+    public let insertions: [Placed]
+    public let itemRemovals: [PlacedItem]
+    public let itemInsertions: [PlacedItem]
+    public let paper: PaperChange?
+
+    public init(removals: [Placed] = [], insertions: [Placed] = [],
+                itemRemovals: [PlacedItem] = [], itemInsertions: [PlacedItem] = [],
+                paper: PaperChange? = nil) {
+        self.removals = removals
+        self.insertions = insertions
+        self.itemRemovals = itemRemovals
+        self.itemInsertions = itemInsertions
+        self.paper = paper
+    }
+
+    public var changesStrokes: Bool { !removals.isEmpty || !insertions.isEmpty }
+    /// True when anything below the ink changed.
+    public var changesBackdrop: Bool { !itemRemovals.isEmpty || !itemInsertions.isEmpty || paper != nil }
+    public var isEmpty: Bool { !changesStrokes && !changesBackdrop }
+
     /// Applying an edit and then its inverse restores the page exactly.
-    public var inverse: PageEdit { PageEdit(removals: insertions, insertions: removals) }
+    public var inverse: PageEdit {
+        PageEdit(removals: insertions, insertions: removals,
+                 itemRemovals: itemInsertions, itemInsertions: itemRemovals,
+                 paper: paper.map { PaperChange(before: $0.after, after: $0.before) })
+    }
 }

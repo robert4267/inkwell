@@ -59,11 +59,47 @@ final class CoreContractsTests: XCTestCase {
         XCTAssertEqual(InkTool.allCases.map(\.rawValue), [1, 2, 3, 4, 5, 6])
         XCTAssertEqual(StrokePattern.allCases.map(\.rawValue), [1, 2, 3])
         XCTAssertEqual(PaperColor.allCases.map(\.rawValue), [1, 2, 3])
+        XCTAssertEqual(PaperTemplate.Kind.allCases.map(\.rawValue), Array(1...11))
+        XCTAssertEqual(ShapeItem.Kind.allCases.map(\.rawValue), Array(1...7))
         XCTAssertEqual(PageFileFormat.magic, Array("INKP".utf8))
         XCTAssertEqual(PageFileFormat.Tag.stroke.rawValue, 0x10)
     }
 
     func testOnlyHighlighterGoesUnderInk() {
         XCTAssertEqual(InkTool.allCases.filter(\.rendersUnderInk), [.highlighter])
+    }
+
+    func testItemAndPaperEditsAreReversible() {
+        let box = PageItem(frame: CGRect(x: 10, y: 10, width: 80, height: 30),
+                           content: .text(TextBox(text: "a")))
+        let note = PageItem(frame: CGRect(x: 0, y: 0, width: 50, height: 50),
+                            content: .stickyNote(StickyNote(color: .white)))
+        let start = PageDocument(size: CGSize(width: 100, height: 100), items: [box, note])
+        let moved = start.replacing([box.with(frame: CGRect(x: 20, y: 20, width: 80, height: 30))])
+        XCTAssertEqual(start.applying(moved).items.map(\.id), [box.id, note.id])
+        XCTAssertEqual(start.applying(moved).items[0].frame.minX, 20)
+        XCTAssertEqual(start.applying(moved).applying(moved.inverse), start)
+
+        let dark = start.changingPaper(to: Paper(color: .dark, template: PaperTemplate(kind: .dotted)))
+        XCTAssertTrue(dark.changesBackdrop)
+        XCTAssertTrue(start.applying(dark).paper.isDark)
+        XCTAssertEqual(start.applying(dark).applying(dark.inverse), start)
+        XCTAssertTrue(start.changingPaper(to: start.paper).isEmpty)
+    }
+
+    func testDefaultInkFollowsThePaper() {
+        XCTAssertEqual(InkColor.black.adapted(toDarkPaper: true), .white)
+        XCTAssertEqual(InkColor.white.adapted(toDarkPaper: false), .black)
+        XCTAssertEqual(InkColor.black.adapted(toDarkPaper: false), .black)
+        let blue = InkColor(red: 0.1, green: 0.3, blue: 0.85)
+        XCTAssertEqual(blue.adapted(toDarkPaper: true), blue)
+    }
+
+    func testRotationTurnsAroundTheCentre() {
+        let item = PageItem(frame: CGRect(x: 0, y: 0, width: 40, height: 20), rotation: .pi / 2,
+                            content: .shape(ShapeItem(kind: .rectangle)))
+        XCTAssertEqual(item.bounds.midX, 20, accuracy: 0.001)
+        XCTAssertEqual(item.bounds.width, 20, accuracy: 0.001)
+        XCTAssertEqual(item.bounds.height, 40, accuracy: 0.001)
     }
 }

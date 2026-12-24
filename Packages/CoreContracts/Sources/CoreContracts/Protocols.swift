@@ -40,6 +40,10 @@ public protocol InkInputDelegate: AnyObject {
     /// Nil when the pencil leaves hover range.
     func inkInput(didHover preview: HoverPreview?)
     func inkInput(didRequest command: InkCommand)
+    /// Path of the lasso, laser or pointer tool. `path` holds only the points since the last call.
+    func inkInput(didTrace path: [CGPoint], phase: InputPhase)
+    /// A short tap that drew nothing: with a pointer-like tool, or a finger with any tool.
+    func inkInput(didTapAt point: CGPoint)
 }
 
 public enum InputPhase: Sendable { case began, moved, ended, cancelled }
@@ -70,6 +74,39 @@ public struct HoverPreview: Equatable, Sendable {
 public enum ActiveTool: Equatable, Sendable {
     case ink(InkStyle)
     case eraser(EraserSettings)
+    case lasso(LassoSettings)
+    case laser
+    /// Text, images, shapes and sticky notes: the editor decides what a tap or drag does.
+    case pointer
+    /// Reading only. Every touch scrolls or follows links.
+    case readOnly
+}
+
+/// How input behaves besides the tool in hand.
+public struct InputOptions: Equatable, Sendable {
+    public var fingerDraws = false
+    /// Holding still at the end of a stroke turns it into a clean shape.
+    public var drawAndHold = true
+    /// These tools always draw straight lines.
+    public var straightTools: Set<InkTool> = []
+    /// Ruler edge in page space. Ink that starts close to it follows it.
+    public var ruler: RulerEdge?
+
+    public init() {}
+}
+
+public struct RulerEdge: Equatable, Sendable {
+    public let center: CGPoint
+    /// Radians.
+    public let angle: CGFloat
+    /// Distance between the two drawing edges, in page points.
+    public let thickness: CGFloat
+
+    public init(center: CGPoint, angle: CGFloat, thickness: CGFloat) {
+        self.center = center
+        self.angle = angle
+        self.thickness = thickness
+    }
 }
 
 public struct EraserSettings: Equatable, Sendable {
@@ -123,6 +160,10 @@ public enum PageChange: Sendable {
 public protocol InkRendering: Actor {
     func setPage(_ page: PageDocument, change: PageChange)
     func setTransform(_ transform: PageTransform)
+    /// Strokes to show moved. They leave their stored place until this is nil again.
+    func setFloating(_ ink: FloatingInk?)
+    /// Items the editor is showing itself, for example while typing in them.
+    func setHidden(_ items: Set<ItemID>)
 }
 
 /// Derived, throwaway lookup over one page. Never serialised or stored in undo.

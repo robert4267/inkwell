@@ -36,7 +36,7 @@ public actor InkRenderer: InkRendering {
     private var transform = PageTransform.identity
     private var pageID: PageID?
     private var pageSize = CGSize.zero
-    private var paper = PaperColor.white
+    private var paper = Paper()
     private var isActive = true
     private var submittedFrame: UInt64 = 0
     private var tileFailures = 0
@@ -72,6 +72,10 @@ public actor InkRenderer: InkRendering {
         requestFrame()
         requestTiles()
     }
+
+    // Slice 2 fills these in.
+    public func setFloating(_ ink: FloatingInk?) {}
+    public func setHidden(_ items: Set<ItemID>) {}
 
     public func resize(to pixelSize: CGSize, scale: CGFloat) {
         pixelWidth = max(0, Int(pixelSize.width.rounded()))

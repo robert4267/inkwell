@@ -19,7 +19,7 @@ struct CanvasScreen: View {
                 .ignoresSafeArea(edges: .bottom)
         }
         .background(.background)
-        .preferredColorScheme(model.paper == .dark ? .dark : .light)
+        .preferredColorScheme(model.paper.isDark ? .dark : .light)
     }
 }
 
@@ -41,6 +41,7 @@ private struct HoverRing: View {
         switch model.tool {
         case .ink(let style): CGFloat(style.width)
         case .eraser(let settings): settings.radius * 2
+        case .lasso, .laser, .pointer, .readOnly: 0
         }
     }
 }
@@ -107,7 +108,7 @@ private struct TestToolbar: View {
                     .disabled(!model.canUndo)
                 button("Redo", "arrow.uturn.forward", action: model.redo)
                     .disabled(!model.canRedo)
-                button("Dark paper", "moon", selected: model.paper == .dark, action: model.togglePaper)
+                button("Dark paper", "moon", selected: model.paper.isDark, action: model.togglePaper)
                 Picker("Zoom", selection: $model.zoom) {
                     Text("100%").tag(CGFloat(1))
                     Text("200%").tag(CGFloat(2))

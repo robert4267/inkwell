@@ -101,7 +101,7 @@ private func stroke(_ coordinates: [(Float, Float)], width: Float = 10, color: I
 
 private func page(_ strokes: [Stroke], paper: PaperColor = .white,
                   size: CGSize = CGSize(width: 200, height: 200)) -> PageDocument {
-    PageDocument(size: size, paper: paper, strokes: strokes)
+    PageDocument(size: size, paper: Paper(color: paper), strokes: strokes)
 }
 
 private func spiral(count: Int, centre: Float, spacing: Float) -> [(Float, Float)] {
@@ -209,7 +209,8 @@ final class InkRendererTests: XCTestCase {
         let highlight = stroke([(40, 100), (160, 100)], width: 30, color: yellow, tool: .highlighter)
         for paper in PaperColor.allCases {
             let shot = try await Rig().shoot(page([ink, highlight], paper: paper))
-            XCTAssertEqual(shot.pixel(200, 200), .black, "\(paper)")
+            // Black ink is drawn white on dark paper.
+            XCTAssertEqual(shot.pixel(200, 200), paper == .dark ? .white : .black, "\(paper)")
             XCTAssertGreaterThan(shot.pixel(120, 200).distance(to: shot.pixel(120, 60)), 60, "\(paper)")
         }
     }

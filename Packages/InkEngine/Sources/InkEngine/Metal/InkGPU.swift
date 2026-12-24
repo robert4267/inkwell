@@ -123,18 +123,18 @@ final class InkGPU {
     // MARK: Frames
 
     /// Bottom to top: desk, paper, highlighter tiles and strokes, ink tiles and strokes.
-    func encodeFrame(_ plan: FramePlan, strokes: StrokeBatcher, view: InkViewport, paper: PaperColor,
+    func encodeFrame(_ plan: FramePlan, strokes: StrokeBatcher, view: InkViewport, paper: Paper,
                      into target: any MTLTexture, arena: InstanceArena,
                      commands: any MTLCommandBuffer) -> Bool {
         let upload = arena.upload(strokes, device: device)
         let batches = upload == nil ? [] : strokes.batches
-        let dark = InkPalette.paper(paper).isDark
+        let dark = paper.isDark
         if let upload, let first = batches.first {
             encodeCoverage(first, of: strokes, upload: upload, atlas: frameAtlas, commands: commands)
         }
-        guard var encoder = pass(on: target, clear: InkPalette.paper(paper).desk, commands: commands) else { return false }
+        guard var encoder = pass(on: target, clear: InkPalette.desk(paper), commands: commands) else { return false }
         if !view.visible.isEmpty {
-            var paperQuad = QuadUniforms(rect: view.visible.simd, params: InkPalette.paper(paper).color,
+            var paperQuad = QuadUniforms(rect: view.visible.simd, params: InkPalette.fill(paper),
                                          target: view.target)
             encoder.setRenderPipelineState(fill)
             encoder.setVertexBytes(&paperQuad, length: MemoryLayout<QuadUniforms>.stride, index: 0)
@@ -172,10 +172,10 @@ final class InkGPU {
     // MARK: Tiles
 
     /// Renders `work` into a texture nothing else is using.
-    func encodeTile(_ work: TileWork, paper: PaperColor, into texture: any MTLTexture,
+    func encodeTile(_ work: TileWork, paper: Paper, into texture: any MTLTexture,
                     commands: any MTLCommandBuffer) -> Bool {
         let layer = work.key.layer
-        let dark = InkPalette.paper(paper).isDark
+        let dark = paper.isDark
         let whole = PixelRect(x0: 0, y0: 0, x1: TileKey.side, y1: TileKey.side)
         var strokes = StrokeBatcher()
         for serial in work.contents.dropFirst(work.baked) {

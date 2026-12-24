@@ -45,30 +45,24 @@ struct QuadUniforms {
 
 /// Paper colours and how highlighter behaves on each.
 enum InkPalette {
-    struct Paper {
-        let color: SIMD4<Float>
-        let isDark: Bool
-
-        /// The area around the page.
-        var desk: SIMD4<Float> {
-            isDark ? SIMD4(0.05, 0.05, 0.06, 1) : SIMD4(0.91, 0.91, 0.93, 1)
-        }
+    static func fill(_ paper: Paper) -> SIMD4<Float> {
+        let color = paper.background
+        return SIMD4(color.red, color.green, color.blue, 1)
     }
 
-    static func paper(_ color: PaperColor) -> Paper {
-        switch color {
-        case .white: Paper(color: SIMD4(1, 1, 1, 1), isDark: false)
-        case .cream: Paper(color: SIMD4(0.98, 0.96, 0.90, 1), isDark: false)
-        case .dark: Paper(color: SIMD4(0.11, 0.11, 0.12, 1), isDark: true)
-        }
+    /// The area around the page.
+    static func desk(_ paper: Paper) -> SIMD4<Float> {
+        paper.isDark ? SIMD4(0.05, 0.05, 0.06, 1) : SIMD4(0.91, 0.91, 0.93, 1)
     }
 
     /// Premultiplied colour for a stroke. On dark paper a highlight is lifted towards white and
     /// held to moderate strength, so it shows up while light ink over it stays readable.
-    static func strokeColor(_ style: InkStyle, on paper: PaperColor) -> SIMD4<Float> {
-        var rgb = SIMD3<Float>(style.color.red, style.color.green, style.color.blue)
-        var alpha = min(max(style.color.alpha, 0), 1)
-        if style.tool.rendersUnderInk && InkPalette.paper(paper).isDark {
+    static func strokeColor(_ style: InkStyle, on paper: Paper) -> SIMD4<Float> {
+        let isHighlighter = style.tool.rendersUnderInk
+        let color = isHighlighter ? style.color : style.color.adapted(toDarkPaper: paper.isDark)
+        var rgb = SIMD3<Float>(color.red, color.green, color.blue)
+        var alpha = min(max(color.alpha, 0), 1)
+        if isHighlighter && paper.isDark {
             rgb = rgb * 0.8 + SIMD3<Float>(repeating: 0.2)
             alpha = min(max(alpha * 0.7, 0.3), 0.42)
         }

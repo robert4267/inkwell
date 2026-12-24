@@ -16,4 +16,4 @@
 - A test run that dies before starting is an app launch crash. The stack is in the `test-results` artifact as a compressed crash report.
 - Every build uploads `previews`: sample pages drawn with the real pens, and a screenshot of the running app. Look at them before asking for an install.
 - A fresh runner can report no simulators for a while. The workflow boots one with retries before testing.
-- The layer keeps three drawables. Two is the suspected cause of 30 fps on the iPad (not confirmed yet). The performance display also shows when Low Power Mode is on.
+- The layer keeps three drawables. With two, the iPad drew at about 30 fps. With three it reaches 60 (measured on the iPad). The performance display also shows when Low Power Mode is on.

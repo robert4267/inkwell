@@ -41,7 +41,7 @@ final class SamplePageTests: XCTestCase {
                               points: line(from: SIMD2(20, 40), to: SIMD2(230, 40))))
         strokes.append(Stroke(style: InkStyle(tool: .pencil, color: ink, width: 6),
                               points: line(from: SIMD2(20, 350), to: SIMD2(380, 350))))
-        return PageDocument(size: CGSize(width: 400, height: 380), paper: paper, strokes: strokes)
+        return PageDocument(size: CGSize(width: 400, height: 380), paper: Paper(color: paper), strokes: strokes)
     }
 
     /// Joined-up loops, pressed harder on the way down, like cursive e and l.
