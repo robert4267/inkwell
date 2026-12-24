@@ -127,7 +127,7 @@ final class EditorModelTests: XCTestCase {
         model.inkInput(didFinish: first)
         model.inkInput(didFinish: second)
         XCTAssertEqual(model.page.strokes, [first, second])
-        XCTAssertEqual(model.document.pages[0], model.page)
+        XCTAssertEqual(try model.document.session.page(model.page.id), model.page)
         model.undo()
         XCTAssertEqual(model.page.strokes, [first])
         XCTAssertTrue(model.canRedo)
@@ -210,13 +210,16 @@ final class EditorModelTests: XCTestCase {
         let notebook = model.document
         model.addPage()
         let page = model.page.id
-        model.addDocument()
+        model.open(.temporary(title: "Notebook 2"))
         XCTAssertFalse(model.document === notebook)
         model.close(model.document)
         XCTAssertTrue(model.document === notebook)
         XCTAssertEqual(model.page.id, page)
+        var didCloseLast = false
+        model.closeLast = { didCloseLast = true }
         model.close(notebook)
-        XCTAssertTrue(model.document === notebook, "the last tab stays")
+        XCTAssertTrue(didCloseLast)
+        XCTAssertTrue(model.document === notebook, "the window decides what happens to the last tab")
     }
 
     func testScribbleErasesWhatItCovers() throws {

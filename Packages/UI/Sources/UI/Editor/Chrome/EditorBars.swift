@@ -45,9 +45,9 @@ struct TabRow: View {
                     Motion.perform(Motion.standard) { scroll.scrollTo(id) }
                 }
             }
-            Button { model.addDocument() } label: { BarIcon(icon: .plus) }
+            Button { model.goHome?() } label: { BarIcon(icon: .plus) }
                 .buttonStyle(ChromeButtonStyle())
-                .accessibilityLabel("New notebook")
+                .accessibilityLabel("Open another notebook")
         }
         .padding(.horizontal, 6)
         .frame(height: 46)
@@ -63,23 +63,10 @@ struct TabRow: View {
         }
     }
 
-    /// The library arrives in Slice 5. Until then this lists what is open.
     private var home: some View {
-        Menu {
-            Section("Open notebooks") {
-                ForEach(model.workspace.documents) { document in
-                    Button { show(document) } label: {
-                        Label(document.title, chrome: document === model.document ? .checkmark : .notebook)
-                    }
-                }
-            }
-            Button { model.addDocument() } label: { Label("New notebook", chrome: .plus) }
-        } label: {
-            BarIcon(icon: .home)
-        }
-        .menuStyle(.button)
-        .buttonStyle(ChromeButtonStyle())
-        .accessibilityLabel("Notebooks")
+        Button { model.goHome?() } label: { BarIcon(icon: .home) }
+            .buttonStyle(ChromeButtonStyle())
+            .accessibilityLabel("Library")
     }
 
     private func tab(_ document: EditorDocument) -> some View {
@@ -88,9 +75,7 @@ struct TabRow: View {
             if isActive {
                 Menu {
                     Button { rename(document) } label: { Label("Rename", chrome: .rename) }
-                    if model.workspace.documents.count > 1 {
-                        Button { model.close(document) } label: { Label("Close tab", chrome: .close) }
-                    }
+                    Button { model.close(document) } label: { Label("Close tab", chrome: .close) }
                 } label: {
                     tabLabel(document, isActive: true)
                 }
@@ -104,20 +89,17 @@ struct TabRow: View {
                     .accessibilityLabel(document.title)
                     .transition(.identity)
             }
-            if model.workspace.documents.count > 1 {
-                Button { model.close(document) } label: {
-                    ChromeIcon.close.image
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel("Close \(document.title)")
+            Button { model.close(document) } label: {
+                ChromeIcon.close.image
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
+            .accessibilityLabel("Close \(document.title)")
         }
         .buttonStyle(ChromeButtonStyle())
         .foregroundStyle(.white.opacity(isActive ? 1 : 0.8))
         .padding(.leading, 14)
-        .padding(.trailing, model.workspace.documents.count > 1 ? 0 : 14)
         .frame(height: 46)
         .background(alignment: .bottom) {
             UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10)

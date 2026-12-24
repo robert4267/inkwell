@@ -67,7 +67,7 @@ struct ToolRow: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete page", role: .destructive) { model.deletePage(model.page.id) }
         } message: {
-            Text("This cannot be undone.")
+            Text("You can get it back from the deleted pages.")
         }
     }
 

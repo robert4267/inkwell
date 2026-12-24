@@ -4,58 +4,214 @@ import Foundation
 import InkEngine
 import Observation
 
-/// An open notebook. Kept in memory only until storage arrives in Slice 5.
+/// An open notebook. Only the pages in use are in memory, and every change goes to the session at once.
 @MainActor
 @Observable
 final class EditorDocument: Identifiable {
-    let id = NotebookID()
-    var title: String
-    private(set) var pages: [PageDocument]
-    private(set) var bookmarks: Set<PageID> = []
-    private(set) var outline: [PageID: String] = [:]
-    /// Index of the page last looked at.
-    var currentIndex = 0
-    @ObservationIgnored var history: [PageID: UndoStack] = [:]
+    private static let pagesInMemory = 7
 
-    init(title: String, pages: [PageDocument]) {
-        precondition(!pages.isEmpty, "a notebook has at least one page")
+    let id: NotebookID
+    var title: String { didSet { if title != oldValue { didRename?(title) } } }
+    private(set) var pages: [PageInfo]
+    private(set) var bookmarks: Set<PageID>
+    private(set) var outline: [PageID: String]
+    /// Oldest first.
+    private(set) var deleted: [NotebookOutline.DeletedPage]
+    /// Index of the page last looked at.
+    var currentIndex: Int { didSet { if currentIndex != oldValue { saveOutline() } } }
+    /// Counts the changes of each page, so that its picture knows when to redraw.
+    private(set) var revisions: [PageID: Int] = [:]
+
+    @ObservationIgnored var history: [PageID: UndoStack] = [:]
+    @ObservationIgnored var didRename: ((String) -> Void)?
+    /// Something in the notebook changed.
+    @ObservationIgnored var didChange: (() -> Void)?
+    @ObservationIgnored let session: any NotebookSession
+    @ObservationIgnored private var contents: [PageID: PageDocument] = [:]
+    /// Most recently used last.
+    @ObservationIgnored private var recent: [PageID] = []
+
+    init(id: NotebookID, title: String, session: any NotebookSession) {
+        let saved = session.outline
+        precondition(!saved.pages.isEmpty, "a notebook has at least one page")
+        self.id = id
         self.title = title
-        self.pages = pages
+        self.session = session
+        pages = saved.pages
+        bookmarks = saved.bookmarks
+        outline = saved.titles
+        deleted = saved.deleted
+        currentIndex = saved.currentPage.flatMap { page in saved.pages.firstIndex { $0.id == page } } ?? 0
+    }
+
+    /// Lives in memory only.
+    static func temporary(title: String, pages: [PageDocument]? = nil) -> EditorDocument {
+        EditorDocument(id: NotebookID(), title: title, session: MemorySession(pages: pages ?? [firstPage]))
+    }
+
+    static var firstPage: PageDocument {
+        PageDocument(size: CGSize(width: 595.28, height: 841.89),
+                     paper: Paper(template: PaperTemplate(kind: .ruledWide)))
     }
 
     func index(of id: PageID) -> Int? { pages.firstIndex { $0.id == id } }
 
-    func update(_ page: PageDocument) {
-        guard let i = index(of: page.id) else { return }
-        pages[i] = page
+    // MARK: Content
+
+    /// Blank when the page cannot be read. The file stays as it is.
+    func content(of info: PageInfo) -> PageDocument {
+        if let known = contents[info.id] {
+            touch(info.id)
+            return known
+        }
+        let page: PageDocument
+        do {
+            page = try session.page(info.id)
+        } catch {
+            unreadable.insert(info.id)
+            return PageDocument(id: info.id, size: info.size)
+        }
+        keep(page)
+        return page
     }
 
-    func insert(_ page: PageDocument, at index: Int) {
-        pages.insert(page, at: min(max(index, 0), pages.count))
+    /// Pages whose file is damaged. They are shown blank and cannot be changed.
+    private(set) var unreadable: Set<PageID> = []
+
+    /// Reads the pages beside the current one ahead of time.
+    func prepareNeighbours() {
+        for i in [currentIndex + 1, currentIndex - 1] where pages.indices.contains(i) {
+            let id = pages[i].id
+            guard contents[id] == nil, !unreadable.contains(id) else { continue }
+            Task { [session] in
+                guard let page = await Self.read(id, from: session), contents[id] == nil, index(of: id) != nil else { return }
+                keep(page)
+            }
+        }
     }
 
-    /// The last remaining page stays.
-    func remove(_ id: PageID) {
-        guard pages.count > 1, let i = index(of: id) else { return }
-        pages.remove(at: i)
-        bookmarks.remove(id)
-        outline[id] = nil
-        history[id] = nil
+    /// For pictures. Does not keep the page in memory.
+    func contentInBackground(of id: PageID) async -> PageDocument? {
+        if let known = contents[id] { return known }
+        return await Self.read(id, from: session)
+    }
+
+    private nonisolated static func read(_ id: PageID, from session: any NotebookSession) async -> PageDocument? {
+        try? session.page(id)
+    }
+
+    private func keep(_ page: PageDocument) {
+        contents[page.id] = page
+        touch(page.id)
+        while recent.count > Self.pagesInMemory { contents[recent.removeFirst()] = nil }
+    }
+
+    private func touch(_ id: PageID) {
+        recent.removeAll { $0 == id }
+        recent.append(id)
+    }
+
+    // MARK: Changes
+
+    func update(_ page: PageDocument, after edit: PageEdit) {
+        guard let i = index(of: page.id), !unreadable.contains(page.id) else { return }
+        keep(page)
+        session.record(edit, page: page)
+        revisions[page.id, default: 0] += 1
+        let info = PageInfo(page)
+        if pages[i] != info {
+            pages[i] = info
+            saveOutline()
+        }
+        didChange?()
+    }
+
+    /// Replaces a page as a whole. Its undo steps no longer fit.
+    func rewrite(_ page: PageDocument) {
+        guard let i = index(of: page.id), !unreadable.contains(page.id) else { return }
+        keep(page)
+        session.write(page)
+        history[page.id] = nil
+        revisions[page.id, default: 0] += 1
+        pages[i] = PageInfo(page)
+        saveOutline()
+        didChange?()
+    }
+
+    func insert(_ new: [PageDocument], at index: Int) {
+        for page in new {
+            keep(page)
+            session.write(page)
+        }
+        pages.insert(contentsOf: new.map(PageInfo.init), at: min(max(index, 0), pages.count))
+        saveOutline()
+        didChange?()
+    }
+
+    /// Moves pages to the deleted ones. At least one page stays.
+    func remove(_ ids: Set<PageID>) {
+        let gone = pages.enumerated().filter { ids.contains($1.id) }
+        guard !gone.isEmpty, gone.count < pages.count else { return }
+        let now = Date()
+        deleted += gone.map { .init(page: $1, index: $0, date: now) }
+        pages.removeAll { ids.contains($0.id) }
+        bookmarks.subtract(ids)
+        for id in ids { history[id] = nil }
+        saveOutline()
+        didChange?()
+    }
+
+    /// Puts deleted pages back where they were, as far as that place still exists.
+    func recover(_ ids: Set<PageID>) {
+        // The last deletion is undone first, because its places count without the pages deleted before it.
+        let back = deleted.filter { ids.contains($0.id) }
+            .sorted { $0.date != $1.date ? $0.date > $1.date : $0.index < $1.index }
+        for page in back {
+            pages.insert(page.page, at: min(page.index, pages.count))
+        }
+        deleted.removeAll { ids.contains($0.id) }
+        saveOutline()
+        didChange?()
+    }
+
+    /// Cannot be undone.
+    func eraseDeleted(_ ids: Set<PageID>) {
+        let gone = deleted.map(\.id).filter(ids.contains)
+        deleted.removeAll { ids.contains($0.id) }
+        for id in gone {
+            outline[id] = nil
+            contents[id] = nil
+            recent.removeAll { $0 == id }
+        }
+        saveOutline()
+        session.erase(gone)
+        didChange?()
     }
 
     func move(_ id: PageID, to target: Int) {
         guard let i = index(of: id) else { return }
         let page = pages.remove(at: i)
         pages.insert(page, at: min(max(target, 0), pages.count))
+        saveOutline()
+        didChange?()
     }
 
     func toggleBookmark(_ id: PageID) {
         if bookmarks.remove(id) == nil { bookmarks.insert(id) }
+        saveOutline()
+        didChange?()
     }
 
     /// Nil or an empty title removes the page from the outline.
     func setOutline(_ title: String?, for id: PageID) {
         outline[id] = title?.isEmpty == false ? title : nil
+        saveOutline()
+        didChange?()
+    }
+
+    private func saveOutline() {
+        session.save(NotebookOutline(pages: pages, bookmarks: bookmarks, titles: outline, deleted: deleted,
+                                     currentPage: pages.indices.contains(currentIndex) ? pages[currentIndex].id : nil))
     }
 }
 
@@ -66,20 +222,15 @@ final class Workspace {
     private(set) var documents: [EditorDocument]
     private(set) var active: EditorDocument
 
-    init() {
-        let first = Workspace.newDocument(title: "Notebook 1")
+    init(_ first: EditorDocument) {
         documents = [first]
         active = first
     }
 
-    func select(_ document: EditorDocument) { active = document }
-
-    @discardableResult
-    func addDocument() -> EditorDocument {
-        let new = Workspace.newDocument(title: "Notebook \(documents.count + 1)")
-        documents.append(new)
-        active = new
-        return new
+    /// Opens a tab when the notebook has none yet.
+    func select(_ document: EditorDocument) {
+        if !documents.contains(where: { $0 === document }) { documents.append(document) }
+        active = document
     }
 
     /// The last tab stays open.
@@ -87,12 +238,5 @@ final class Workspace {
         guard documents.count > 1, let i = documents.firstIndex(where: { $0 === document }) else { return }
         documents.remove(at: i)
         if active === document { active = documents[min(i, documents.count - 1)] }
-    }
-
-    private static func newDocument(title: String) -> EditorDocument {
-        EditorDocument(title: title, pages: [
-            PageDocument(size: CGSize(width: 595, height: 842),
-                         paper: Paper(template: PaperTemplate(kind: .ruledWide))),
-        ])
     }
 }

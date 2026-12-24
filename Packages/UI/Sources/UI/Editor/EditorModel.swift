@@ -32,7 +32,7 @@ final class CanvasTrace {
 @MainActor
 @Observable
 final class EditorModel {
-    let workspace = Workspace()
+    let workspace: Workspace
     private(set) var document: EditorDocument
     /// The page on screen.
     private(set) var page: PageDocument
@@ -100,16 +100,24 @@ final class EditorModel {
     @ObservationIgnored private let defaults: UserDefaults?
     private static let toolsKey = "editor.tools"
 
-    /// Remembers the tool settings in `defaults`, when given.
-    init(defaults: UserDefaults? = nil) throws {
+    /// Leaves the editor for the library.
+    @ObservationIgnored var goHome: (() -> Void)?
+    /// The user closed the only tab.
+    @ObservationIgnored var closeLast: (() -> Void)?
+    /// A tab was opened, closed or chosen.
+    @ObservationIgnored var tabsChanged: (() -> Void)?
+
+    /// Remembers the tool settings in `defaults`, when given. Without a document it starts with a temporary one.
+    init(document first: EditorDocument? = nil, defaults: UserDefaults? = nil) throws {
         self.defaults = defaults
+        workspace = Workspace(first ?? .temporary(title: "Notebook 1"))
         if let data = defaults?.data(forKey: Self.toolsKey),
            let saved = try? JSONDecoder().decode(ToolState.self, from: data) {
             tools = saved
         }
         let document = workspace.active
         self.document = document
-        page = document.pages[0]
+        page = document.content(of: document.pages[document.currentIndex])
         renderer = try InkRenderer(shaper: shaper, mailbox: mailbox, counters: counters, backdrop: backdrop)
         thumbnailer = InkThumbnailer(shaper: shaper, backdrop: backdrop)
         input = InputCoordinator(mailbox: mailbox, counters: counters)
@@ -190,7 +198,7 @@ final class EditorModel {
 
     /// Applies an edit made against the current page and records it for undo.
     func perform(_ edit: PageEdit) {
-        guard !edit.isEmpty else { return }
+        guard !edit.isEmpty, !document.unreadable.contains(page.id) else { return }
         apply(edit)
         undoStack.record(edit)
         refreshUndoState()
@@ -199,7 +207,7 @@ final class EditorModel {
     private func apply(_ edit: PageEdit) {
         page = page.applying(edit)
         index.apply(edit)
-        document.update(page)
+        document.update(page, after: edit)
         let page = page
         everyRenderer { $0.enqueuePage(page, change: .edited(edit)) }
     }
@@ -437,18 +445,24 @@ final class EditorModel {
 
     func open(_ document: EditorDocument) {
         workspace.select(document)
+        tabsChanged?()
+        guard document !== self.document else { return }
         leavePage()
         self.document = document
-        page = document.pages[min(document.currentIndex, document.pages.count - 1)]
+        page = document.content(of: document.pages[document.currentIndex])
         arriveAtPage()
         viewport.showPage(size: page.size)
     }
 
-    func addDocument() { open(workspace.addDocument()) }
-
     func close(_ closing: EditorDocument) {
+        if closing === document { finishEditing() }
+        guard workspace.documents.count > 1 else {
+            closeLast?()
+            return
+        }
         workspace.close(closing)
         if workspace.active !== document { open(workspace.active) }
+        tabsChanged?()
     }
 
     func goToPage(_ index: Int) {
@@ -461,40 +475,73 @@ final class EditorModel {
     func addPage(at index: Int? = nil, paper: Paper? = nil, size: CGSize? = nil) {
         let new = PageDocument(size: size ?? page.size, paper: paper ?? page.paper)
         let target = index ?? document.currentIndex + 1
-        document.insert(new, at: target)
+        document.insert([new], at: target)
         if let i = document.index(of: new.id) { goToPage(i) }
     }
 
     func duplicatePage(_ id: PageID) {
-        guard let i = document.index(of: id) else { return }
-        let source = document.pages[i]
-        let all = PageSelection(strokes: source.strokes.map(\.id), items: source.items.map(\.id), bounds: .zero)
-        let copy = lasso.duplicate(all, offset: .zero, in: source).edit
-        document.insert(PageDocument(
-            size: source.size, paper: source.paper,
-            items: copy.itemInsertions.sorted { $0.index < $1.index }.map(\.item),
-            strokes: copy.insertions.sorted { $0.index < $1.index }.map(\.stroke)), at: i + 1)
-        document.currentIndex = document.index(of: page.id) ?? 0
+        guard let i = document.index(of: id), let copy = copies(of: [id]).first else { return }
+        document.insert([copy], at: i + 1)
+        followPage()
         if id == page.id { goToPage(i + 1) }
     }
 
-    func deletePage(_ id: PageID) {
-        guard document.pages.count > 1, let i = document.index(of: id) else { return }
-        if id == page.id { goToPage(i > 0 ? i - 1 : 1) }
-        document.remove(id)
-        thumbnails[id] = nil
-        document.currentIndex = document.index(of: page.id) ?? 0
+    /// Copies of whole pages with new IDs, in page order. For another place or another notebook.
+    func copies(of ids: Set<PageID>) -> [PageDocument] {
+        finishEditing()
+        return document.pages.filter { ids.contains($0.id) }.compactMap { info in
+            // Reading the page is what finds out about damage.
+            let source = document.content(of: info)
+            guard !document.unreadable.contains(info.id) else { return nil }
+            let all = PageSelection(strokes: source.strokes.map(\.id), items: source.items.map(\.id), bounds: .zero)
+            let copy = lasso.duplicate(all, offset: .zero, in: source).edit
+            return PageDocument(size: source.size, paper: source.paper,
+                                items: copy.itemInsertions.sorted { $0.index < $1.index }.map(\.item),
+                                strokes: copy.insertions.sorted { $0.index < $1.index }.map(\.stroke))
+        }
+    }
+
+    func deletePage(_ id: PageID) { deletePages([id]) }
+
+    /// They can be recovered. Does nothing when no page would be left.
+    func deletePages(_ ids: Set<PageID>) {
+        let left = document.pages.indices.filter { !ids.contains(document.pages[$0].id) }
+        guard !left.isEmpty else { return }
+        if ids.contains(page.id) { goToPage(left.last { $0 < document.currentIndex } ?? left[0]) }
+        document.remove(ids)
+        followPage()
+    }
+
+    func recoverPages(_ ids: Set<PageID>) {
+        document.recover(ids)
+        followPage()
+    }
+
+    /// Turns whole pages a quarter clockwise. Turning on brings them back, so there is no undo step.
+    func turnPages(_ ids: Set<PageID>) {
+        leavePage()
+        for info in document.pages where ids.contains(info.id) {
+            let content = document.content(of: info)
+            if !document.unreadable.contains(info.id) { document.rewrite(PageTurner.turned(content)) }
+        }
+        guard ids.contains(page.id) else { return }
+        page = document.content(of: document.pages[document.currentIndex])
+        arriveAtPage()
+        viewport.showPage(size: page.size)
     }
 
     func movePage(_ id: PageID, to target: Int) {
         document.move(id, to: target)
-        document.currentIndex = document.index(of: page.id) ?? 0
+        followPage()
     }
+
+    /// Pages came, went or moved, so the page on screen may have another number.
+    private func followPage() { document.currentIndex = document.index(of: page.id) ?? 0 }
 
     private func switchPage(to index: Int) {
         leavePage()
         document.currentIndex = index
-        page = document.pages[index]
+        page = document.content(of: document.pages[index])
         arriveAtPage()
     }
 
@@ -512,11 +559,18 @@ final class EditorModel {
         refreshUndoState()
         let page = page
         everyRenderer { $0.enqueuePage(page, change: .reload) }
+        document.prepareNeighbours()
     }
 
     private func showCurrentPage() {
         arriveAtPage()
         viewport.showPage(size: page.size)
+    }
+
+    /// Picture of a page of the open notebook.
+    func thumbnail(of id: PageID, maxPixels: Int) async -> UIImage? {
+        guard let page = await document.contentInBackground(of: id) else { return nil }
+        return await thumbnail(of: page, maxPixels: maxPixels)
     }
 
     /// Picture of a page, cached until the page changes.
@@ -805,17 +859,17 @@ extension EditorModel: ViewportDelegate {
         renderer.enqueueTransform(transform)
     }
 
-    private func neighbour(_ turn: PageTurn) -> PageDocument? {
+    private func neighbour(_ turn: PageTurn) -> PageInfo? {
         let i = document.currentIndex + (turn == .next ? 1 : -1)
         return document.pages.indices.contains(i) ? document.pages[i] : nil
     }
 
     func viewport(_ viewport: ViewportController, neighbourAt turn: PageTurn) -> NeighbourPage? {
-        neighbour(turn).map { NeighbourPage(size: $0.size, paper: $0.paper.background.uiColor) }
+        neighbour(turn).map { NeighbourPage(size: $0.size, paper: $0.background.uiColor) }
     }
 
     func viewport(_ viewport: ViewportController, pictureOf turn: PageTurn, scale: CGFloat) async -> UIImage? {
-        guard let page = neighbour(turn) else { return nil }
+        guard let info = neighbour(turn), let page = await document.contentInBackground(of: info.id) else { return nil }
         let pixels = Int(max(page.size.width, page.size.height) * scale)
         return await thumbnail(of: page, maxPixels: min(pixels, 3000))
     }
@@ -828,7 +882,7 @@ extension EditorModel: ViewportDelegate {
     func viewportCanvasIsReady(_ viewport: ViewportController) async { await renderer.screenIsComplete() }
 
     func viewportDidRequestPage(_ viewport: ViewportController) {
-        document.insert(PageDocument(size: page.size, paper: page.paper), at: document.pages.count)
+        document.insert([PageDocument(size: page.size, paper: page.paper)], at: document.pages.count)
     }
 }
 

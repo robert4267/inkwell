@@ -52,10 +52,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           xcrun simctl install booted DerivedData/Build/Products/Debug-iphonesimulator/Inkwell.app
-          for demo in writing items dark pages lasso zoom typing menu papers tape; do
+          for demo in writing items dark pages lasso zoom typing menu papers tape manage library library-list library-new library-folder library-settings library-trash; do
             xcrun simctl launch --terminate-running-process booted app.inkwell.personal -demo $demo
             sleep 5
             xcrun simctl io booted screenshot /tmp/previews/app-$demo.png
+          done
+          # Without samples: the real library on its first start. Then the samples in dark mode.
+          xcrun simctl launch --terminate-running-process booted app.inkwell.personal
+          sleep 5
+          xcrun simctl io booted screenshot /tmp/previews/app-first.png
+          xcrun simctl ui booted appearance dark
+          for demo in library library-settings; do
+            xcrun simctl launch --terminate-running-process booted app.inkwell.personal -demo $demo
+            sleep 5
+            xcrun simctl io booted screenshot /tmp/previews/app-$demo-dark.png
           done
       - uses: actions/upload-artifact@v4
         if: always()

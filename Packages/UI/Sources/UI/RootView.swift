@@ -1,23 +1,120 @@
+import CoreContracts
+import DocumentStore
 import InkEngine
 import SwiftUI
 
 public struct RootView: View {
     private let version: String
-    @State private var editor = Result { try EditorModel(defaults: .standard) }
+    @State private var window: AppWindow
+    /// Survives the app being closed, one value per window.
+    @SceneStorage("window") private var memory = Data()
+    @Environment(\.scenePhase) private var phase
+    /// The library stays hidden until the tabs of last time are back, so that it does not flash up.
+    @State private var isReady = false
 
-    public init(version: String) { self.version = version }
+    public init(version: String) {
+        self.version = version
+        _window = State(initialValue: AppWindow(library: .shared))
+    }
 
     public var body: some View {
-        switch editor {
-        case .success(let model):
-            EditorScreen(model: model, version: version)
+        ZStack {
+            if let editor = window.editor {
+                EditorScreen(model: editor, version: version)
+                    .environment(window)
+                    // Under the library the page stays ready, but takes no touches or keys.
+                    .disabled(window.showsLibrary)
+                    .accessibilityHidden(window.showsLibrary)
+                    #if DEBUG
+                    .overlay { EditorDemo.part(editor) }
+                    #endif
+            }
+            if !isReady {
+                ChromeColor.tabs.ignoresSafeArea()
+            } else if window.showsLibrary {
+                LibraryScreen(window: window, version: version).transition(.opacity)
+            }
+        }
+        .modifier(LibraryProblems(library: window.library))
+        .task {
+            guard !isReady else { return }
+            defer { isReady = true }
+            if !window.library.isLoaded { await window.library.load() }
             #if DEBUG
-                .onAppear { EditorDemo.prepare(model) }
-                .overlay { EditorDemo.part(model) }
+            if await EditorDemo.start(window) { return }
             #endif
-        case .failure(let error):
-            ContentUnavailableView("Graphics unavailable", systemImage: "exclamationmark.triangle",
-                                   description: Text("Build \(version). \(error.localizedDescription)"))
+            if let saved = try? JSONDecoder().decode(AppWindow.Memory.self, from: memory) { await window.restore(saved) }
+        }
+        .onChange(of: window.memory) { _, new in memory = (try? JSONEncoder().encode(new)) ?? Data() }
+        .onChange(of: phase) { _, new in
+            if new != .active { SaveOnLeave.run(window) }
         }
     }
+}
+
+private struct LibraryProblems: ViewModifier {
+    @Bindable var library: LibraryModel
+
+    func body(content: Content) -> some View {
+        content.alert("Inkwell", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(library.problem ?? "")
+        }
+    }
+}
+
+/// Finishes saving while iPadOS lets the app run a little longer.
+@MainActor
+private enum SaveOnLeave {
+    static func run(_ window: AppWindow) {
+        window.editor?.finishEditing()
+        let extraTime = ExtraTime()
+        extraTime.work = Task {
+            await window.library.flush()
+            // Without one the day's backup is tried again next time. Settings show when the last one was made.
+            if window.library.store is NotebookStore { try? await LibraryBackup.shared.backUpIfDue(now: Date()) }
+            extraTime.end()
+        }
+    }
+}
+
+@MainActor
+private final class ExtraTime {
+    /// Told to stop when the time is up, so that a backup is not cut off in the middle.
+    var work: Task<Void, Never>?
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        task = UIApplication.shared.beginBackgroundTask(withName: "Save") { [weak self] in
+            MainActor.assumeIsolated {
+                self?.work?.cancel()
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
+extension LibraryModel {
+    /// All windows of the app work on one library.
+    static let shared: LibraryModel = {
+        #if DEBUG
+        if EditorDemo.name != nil { return LibraryModel(store: MemoryLibrary()) }
+        #endif
+        return LibraryModel(store: NotebookStore.shared)
+    }()
+}
+
+extension NotebookStore {
+    static let shared = NotebookStore(root: defaultRoot)
+}
+
+extension LibraryBackup {
+    static let shared = LibraryBackup(store: .shared, backups: defaultFolder, defaults: .standard)
 }

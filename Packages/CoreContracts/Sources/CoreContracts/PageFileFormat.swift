@@ -1,5 +1,5 @@
 /// Constants for the per-page binary container. Everything is little-endian:
-/// magic, version, then records of tag (UInt16), length (UInt32), payload, CRC32 (UInt32).
+/// magic, version, then records of tag (UInt16), length (UInt32), payload, CRC32 (UInt32) of all three.
 /// Existing values are frozen. Readers skip tags they do not know.
 public enum PageFileFormat {
     /// "INKP"
@@ -18,6 +18,10 @@ public enum PageFileFormat {
         case shape = 0x0022
         case stickyNote = 0x0023
         case link = 0x0024
+        /// One logged `PageEdit`, in the change log beside a page file.
+        case edit = 0x0030
+        /// Which page file a change log continues.
+        case logInfo = 0x0031
         case end = 0xFFFF
     }
 }

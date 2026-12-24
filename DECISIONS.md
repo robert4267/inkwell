@@ -32,3 +32,12 @@
 - `CALayer.contentsGravity` names the top as maximum Y. Use the view's `contentMode` instead.
 - Tool settings are saved as one JSON value and read field by field, so a new setting never resets the others. Decoders of anything already saved need defaults for new keys (`TextBox.spans` would have emptied the sticker library).
 - List markers are plain text. Hanging indents are measured from the marker, the same way for drawing and for the text view.
+
+## Slice 5 (library and saving)
+- Files are the truth. The SQLite index is rebuilt from them whenever it is missing or old. Every stroke goes to a small log per page at once, and the page file is replaced as a whole now and then (temporary file, sync, check, rename).
+- A log names the revision of the page file it belongs to, so an old log is never played onto a newer page.
+- Reading a page is what finds out that its file is damaged. Check `document.unreadable` after `content(of:)`, not before, or a blank page can overwrite the damaged file.
+- The library lies in Application Support, where the Files app cannot delete it. Only backups are visible. The lock hides notebooks inside the app and encrypts nothing.
+- `.goodnotes` import follows descriptions by other projects and has never seen a file of robert's. Pen widths, moved strokes, turned pages and cropped pictures are the uncertain parts.
+- Left out: MultipeerConnectivity (optional in the brief, backups cover it) and saving in the background longer than iPadOS allows.
+- Buttons in a navigation bar with a dark background keep the accent tint. Set the tint, `toolbarColorScheme` alone does not change it.

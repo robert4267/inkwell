@@ -140,10 +140,23 @@ public struct PaperTemplate: Hashable, Sendable, Codable {
 public struct Paper: Hashable, Sendable, Codable {
     public let color: PaperColor
     public let template: PaperTemplate
+    /// Clockwise quarter turns of the printed template, 0...3. Ink and items hold their turned places themselves.
+    public let quarterTurns: Int
 
-    public init(color: PaperColor = .white, template: PaperTemplate = .blank) {
+    private enum CodingKeys: CodingKey { case color, template, quarterTurns }
+
+    public init(color: PaperColor = .white, template: PaperTemplate = .blank, quarterTurns: Int = 0) {
         self.color = color
         self.template = template
+        self.quarterTurns = ((quarterTurns % 4) + 4) % 4
+    }
+
+    /// Paper remembered before pages could be turned has no turns.
+    public init(from decoder: any Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(color: try saved.decode(PaperColor.self, forKey: .color),
+                  template: try saved.decode(PaperTemplate.self, forKey: .template),
+                  quarterTurns: try saved.decodeIfPresent(Int.self, forKey: .quarterTurns) ?? 0)
     }
 
     public var background: InkColor { template.background ?? color.color }

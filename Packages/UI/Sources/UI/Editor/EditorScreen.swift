@@ -82,9 +82,15 @@ struct EditorScreen: View {
 /// Apart from `EditorScreen`, because the page changes with every stroke.
 private struct PaperScheme: ViewModifier {
     let model: EditorModel
+    @Environment(AppWindow.self) private var window: AppWindow?
+
+    /// The library follows the iPad's own appearance.
+    private var scheme: ColorScheme? {
+        window?.showsLibrary == true ? nil : model.page.paper.isDark ? .dark : .light
+    }
 
     func body(content: Content) -> some View {
-        content.preferredColorScheme(model.page.paper.isDark ? .dark : .light)
+        content.preferredColorScheme(scheme)
     }
 }
 

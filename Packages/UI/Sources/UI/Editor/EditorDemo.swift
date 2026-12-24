@@ -7,8 +7,23 @@ import SwiftUI
 /// Fills the editor for the automatic screenshots: `simctl launch booted <app> -demo writing`.
 @MainActor
 enum EditorDemo {
-    static func prepare(_ model: EditorModel) {
-        guard let name = UserDefaults.standard.string(forKey: "demo") else { return }
+    static var name: String? { UserDefaults.standard.string(forKey: "demo") }
+
+    /// Shows the state asked for. False without one. Names that start with "library" belong to `LibraryDemo`.
+    static func start(_ window: AppWindow) async -> Bool {
+        guard let name else { return false }
+        if name.hasPrefix("library") {
+            await LibraryDemo.start(name, in: window)
+            return true
+        }
+        let id = window.library.createNotebook(title: "Notebook 1", cover: CoverDesign(), in: nil,
+                                               pages: [EditorDocument.firstPage])
+        await window.open(id)
+        if let editor = window.editor { prepare(editor, as: name) }
+        return true
+    }
+
+    private static func prepare(_ model: EditorModel, as name: String) {
         write(on: model)
         switch name {
         case "items": addItems(to: model)
@@ -21,6 +36,13 @@ enum EditorDemo {
             model.addPage(paper: Paper(template: PaperTemplate(kind: .weeklyPlanner)))
             model.goToPage(0)
             model.showsPagePanel = true
+        case "manage":
+            for kind in [PaperTemplate.Kind.cornell, .weeklyPlanner, .cornellDotted] {
+                model.addPage(paper: Paper(template: PaperTemplate(kind: kind)))
+            }
+            model.deletePage(model.page.id)
+            model.goToPage(0)
+            model.turnPages([model.document.pages[1].id])
         case "lasso":
             model.send(.select(.lasso))
             model.showsTimer = true
@@ -56,8 +78,12 @@ enum EditorDemo {
     /// Sheets and popovers, which the screenshots cannot open by themselves.
     @ViewBuilder
     static func part(_ model: EditorModel) -> some View {
-        switch UserDefaults.standard.string(forKey: "demo") {
+        switch name {
         case "papers": TemplateSheet(model: model, purpose: .change).background(.background)
+        case "manage":
+            let manager = PageManager()
+            let _ = manager.startSelecting(with: model.document.pages[0].id)
+            PageOverview(model: model, manager: manager)
         case "tape":
             VStack(spacing: 24) {
                 PenSettings(model: model, title: "Tape")

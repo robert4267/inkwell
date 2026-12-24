@@ -185,11 +185,6 @@ public protocol StrokeSpatialIndex: Sendable {
     func candidates(in rect: CGRect) -> [StrokeID]
 }
 
-public protocol PageStoring: Sendable {
-    func loadPage(_ id: PageID) async throws -> PageDocument
-    func savePage(_ page: PageDocument) async throws
-}
-
 public struct SearchHit: Equatable, Sendable {
     public let page: PageID
     public let text: String

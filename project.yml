@@ -47,6 +47,7 @@ targets:
         UIViewControllerBasedStatusBarAppearance: false
         UIStatusBarStyle: UIStatusBarStyleLightContent
         NSCameraUsageDescription: Inkwell uses the camera when you take a photo for a page.
+        NSFaceIDUsageDescription: Inkwell uses Face ID to open notebooks you have locked.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSceneManifest:

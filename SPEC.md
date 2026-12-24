@@ -32,6 +32,13 @@ follow GoodNotes 2026 as shown in the two reference videos. All artwork, templat
 - Item menu: rename, duplicate, move, open in new window, export, lock+, move to trash. Multi-select.
 - New Notebook sheet: cover and paper preview, name, cover toggle, size, colour, templates.
 
+- Clickable preview: `docs/ui_library.html`. Build order (robert, 2026-12-24): library and saving come before PDF.
+- The library lives in Application Support, out of sight of the Files app, so nothing there can be deleted by accident. Backups are visible.
+- Trash keeps everything until it is emptied. Deleted pages stay with their notebook and can be recovered.
+- Lock asks for Touch ID, Face ID or the passcode. It hides a notebook inside the app and does not encrypt files.
+- Backup: one file with everything, on demand; a daily one that keeps the last five; also copied to a folder picked once in Files, which survives deleting the app. Restoring adds, it never replaces.
+- `.goodnotes` import is best effort and lists what it could not read.
+
 ## Editor chrome [S3]
 - Row 1, dark blue: home and document tabs with title chevron and close.
 - Row 2, blue. Left: page panel, search, read-only. Centre: lasso, pen, eraser, text, elements, shapes, image, sticky note+, laser, accessories. Right: add page, share, more.
