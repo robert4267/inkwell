@@ -78,6 +78,9 @@ struct PageOverview: View {
             }
             .navigationTitle(model.document.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(ChromeColor.bar, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Toggle(isOn: $onlyBookmarks) { Label("Only bookmarked pages", chrome: .bookmark) }
@@ -109,7 +112,7 @@ struct PageGrid: View {
         ScrollViewReader { scroll in
             ScrollView {
                 if pages.isEmpty {
-                    Text("No bookmarked pages").foregroundStyle(.secondary).padding(.top, 40)
+                    Text("No bookmarked pages").foregroundStyle(ChromeColor.quiet).padding(.top, 40)
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
                                          count: columns), spacing: 14) {
@@ -145,7 +148,7 @@ struct PageGrid: View {
                 .overlay(alignment: .topTrailing) {
                     if isMarked { ChromeIcon.bookmarked.image.foregroundStyle(.red).padding(.trailing, 6) }
                 }
-            Text("\(number)").font(.footnote).foregroundStyle(isCurrent ? ChromeColor.accent : .secondary)
+            Text("\(number)").font(.footnote).foregroundStyle(isCurrent ? ChromeColor.accent : ChromeColor.quiet)
         }
         .contentShape(.rect)
         .onTapGesture { go(to: page.id) }
@@ -246,7 +249,7 @@ private struct OutlineList: View {
                 if entries.isEmpty {
                     Text("Give pages a title to find them here.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChromeColor.quiet)
                         .padding(.vertical, 16)
                 }
                 Button { name(model.page.id) } label: {
@@ -275,7 +278,7 @@ private struct OutlineList: View {
             HStack {
                 Text(entry.title).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer()
-                Text("\(entry.index + 1)").foregroundStyle(.secondary)
+                Text("\(entry.index + 1)").foregroundStyle(ChromeColor.quiet)
             }
             .fontWeight(entry.id == model.page.id ? .semibold : .regular)
             .frame(minHeight: 44)

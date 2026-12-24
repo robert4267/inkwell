@@ -6,6 +6,9 @@ enum ChromeColor {
     static let tabs = Color(red: 0.090, green: 0.196, blue: 0.302)
     static let bar = Color(red: 0.137, green: 0.376, blue: 0.561)
     static let darkIcon = Color(red: 0.11, green: 0.11, blue: 0.12)
+    /// Label colours without vibrancy: `.primary` and `.secondary` can vanish on a material.
+    static let ink = Color(uiColor: .label)
+    static let quiet = Color(uiColor: .secondaryLabel)
     static let accent = pair(light: (0.122, 0.471, 0.784), dark: (0.373, 0.690, 0.961))
     static let selected = pair(light: (0.863, 0.922, 0.973), dark: (0.231, 0.318, 0.408))
 
@@ -139,7 +142,7 @@ struct PillIcon: View {
     var body: some View {
         icon.image
             .font(.system(size: 19, weight: .medium))
-            .foregroundStyle(isOn ? ChromeColor.accent : .primary)
+            .foregroundStyle(isOn ? ChromeColor.accent : ChromeColor.ink)
             .frame(width: 44, height: 44)
             .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))
             .contentShape(.rect)
@@ -156,7 +159,7 @@ struct PillChoice: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 15, weight: isOn ? .semibold : .regular))
-                .foregroundStyle(isOn ? ChromeColor.accent : .primary)
+                .foregroundStyle(isOn ? ChromeColor.accent : ChromeColor.ink)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(minWidth: 44, minHeight: 44)
@@ -173,7 +176,7 @@ struct PillDivider: View {
         Rectangle()
             .fill(Color.primary.opacity(0.14))
             .frame(width: 1, height: 26)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 3)
     }
 }
 

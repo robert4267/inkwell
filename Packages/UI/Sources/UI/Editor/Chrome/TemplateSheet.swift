@@ -95,7 +95,7 @@ struct AddPagePopover: View {
         } label: {
             VStack(spacing: 4) {
                 PaperPreview(paper: setup.paper, size: setup.size).frame(height: 92)
-                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(title).font(.caption).foregroundStyle(ChromeColor.quiet).lineLimit(2)
             }
             .contentShape(.rect)
         }
@@ -276,7 +276,7 @@ struct TemplateSheet: View {
                     .overlay {
                         if isChosen { RoundedRectangle(cornerRadius: 8).strokeBorder(ChromeColor.accent, lineWidth: 3) }
                     }
-                Text(name).font(.caption).foregroundStyle(isChosen ? .primary : .secondary)
+                Text(name).font(.caption).foregroundStyle(isChosen ? ChromeColor.ink : ChromeColor.quiet)
             }
             .contentShape(.rect)
         }
@@ -412,7 +412,7 @@ private struct TemplateColorOptions: View {
             HStack(spacing: 4) {
                 Button { choice.lineColor = nil } label: {
                     Text("Automatic")
-                        .foregroundStyle(choice.lineColor == nil ? ChromeColor.accent : .primary)
+                        .foregroundStyle(choice.lineColor == nil ? ChromeColor.accent : ChromeColor.ink)
                         .frame(minHeight: 44)
                         .padding(.trailing, 8)
                         .contentShape(.rect)

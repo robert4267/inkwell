@@ -117,7 +117,7 @@ private struct WidthButton: View {
             if isOn { isEditing = true } else { model.send(.setPenWidth(width)) }
         } label: {
             Capsule()
-                .fill(isOn ? ChromeColor.accent : .primary)
+                .fill(isOn ? ChromeColor.accent : ChromeColor.ink)
                 .frame(width: 24, height: PenWidth.sample(width, tool: model.tools.pen))
                 .frame(width: 44, height: 44)
                 .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))
@@ -153,7 +153,7 @@ private struct WidthEditor: View {
                 HStack {
                     Text("Thickness").font(.headline)
                     Spacer()
-                    Text(PenWidth.label(millimetres)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(PenWidth.label(millimetres)).monospacedDigit().foregroundStyle(ChromeColor.quiet)
                 }
                 PenPreview(model: model, style: model.tools.penStyle)
                 Slider(value: $millimetres, in: range, label: { Text("Thickness") })
@@ -227,7 +227,7 @@ struct EraserPill: View {
         let isOn = radius == current
         return Button { model.setEraser(radius: radius) } label: {
             Circle()
-                .fill(isOn ? ChromeColor.accent : .secondary)
+                .fill(isOn ? ChromeColor.accent : ChromeColor.quiet)
                 .frame(width: 8 + CGFloat(slot) * 7, height: 8 + CGFloat(slot) * 7)
                 .frame(width: 44, height: 44)
                 .background(isOn ? ChromeColor.selected : .clear, in: .rect(cornerRadius: 10))

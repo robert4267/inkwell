@@ -62,7 +62,7 @@ struct PenSettings: View {
     @ViewBuilder
     private var gestureSwitches: some View {
         Divider()
-        Text("All pens").font(.subheadline).foregroundStyle(.secondary).padding(.top, 6)
+        Text("All pens").font(.subheadline).foregroundStyle(ChromeColor.quiet).padding(.top, 6)
         toggle("Draw and hold for shapes", $model.usesDrawAndHold)
         toggle("Scribble to erase", $model.usesScribbleToErase)
         toggle("Circle to select", $model.usesCircleToSelect)

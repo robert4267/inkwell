@@ -38,7 +38,7 @@ struct EditorShortcuts: View {
     private var editing: some View {
         Button("Undo") { model.undo() }.keyboardShortcut("z", modifiers: .command)
         Button("Redo") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift])
-        Button("Paste") { model.paste() }.keyboardShortcut("v", modifiers: .command)
+        Button("Paste") { model.pasteNewest() }.keyboardShortcut("v", modifiers: .command)
     }
 
     @ViewBuilder

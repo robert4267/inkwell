@@ -95,7 +95,7 @@ public struct LassoTool: LassoSelecting {
                 rewrite.items[i] = item.with(content: .shape(shape.changing(color: color, text: text)))
             case .stickyNote(let note):
                 let new = StickyNote(color: note.color, text: note.text.recolored(color),
-                                     isCollapsed: note.isCollapsed)
+                                     isCollapsed: note.isCollapsed, ink: note.ink)
                 rewrite.items[i] = item.with(content: .stickyNote(new))
             }
         }

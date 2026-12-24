@@ -358,10 +358,13 @@ final class EditorModel {
 
     /// Shared by all windows of the app.
     private static var clipboard: PageDocument?
+    /// Tells whether something was copied in another app since.
+    private static var clipboardCount = 0
     var canPaste: Bool { EditorModel.clipboard != nil }
 
     func copySelection() {
         guard let selection else { return }
+        EditorModel.clipboardCount = UIPasteboard.general.changeCount
         let strokes = Set(selection.strokes), items = Set(selection.items)
         EditorModel.clipboard = PageDocument(size: page.size,
                                              items: page.items.filter { items.contains($0.id) },
@@ -371,6 +374,17 @@ final class EditorModel {
     func cutSelection() {
         copySelection()
         deleteSelection()
+    }
+
+    /// For the keyboard shortcut: whatever was copied last, here or in another app.
+    func pasteNewest() {
+        let board = UIPasteboard.general
+        let isNewer = canPaste ? board.changeCount != EditorModel.clipboardCount : true
+        if isNewer, board.hasImages || board.hasStrings {
+            MediaTransfer.insert(board.itemProviders, into: self)
+        } else {
+            paste()
+        }
     }
 
     /// Pastes in the middle of the view, or around `point` in page space.

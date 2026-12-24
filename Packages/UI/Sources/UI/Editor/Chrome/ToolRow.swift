@@ -301,7 +301,7 @@ struct ToolbarCustomiser: View {
     private func row(_ kind: ToolKind) -> some View {
         let isHidden = settings.toolbar.hidden.contains(kind)
         return HStack {
-            Label(kind.chromeTitle, chrome: kind.chromeIcon).foregroundStyle(isHidden ? .secondary : .primary)
+            Label(kind.chromeTitle, chrome: kind.chromeIcon).foregroundStyle(isHidden ? ChromeColor.quiet : ChromeColor.ink)
             Spacer()
             Button(isHidden ? "Show" : "Hide") { settings.toolbar.setHidden(!isHidden, kind) }
                 .buttonStyle(.borderless)

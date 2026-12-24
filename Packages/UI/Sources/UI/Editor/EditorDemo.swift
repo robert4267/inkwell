@@ -20,6 +20,10 @@ enum EditorDemo {
             model.addPage(paper: Paper(template: PaperTemplate(kind: .weeklyPlanner)))
             model.goToPage(0)
             model.showsPagePanel = true
+        case "lasso":
+            model.send(.select(.lasso))
+            model.showsTimer = true
+            model.select(items: [], strokes: model.page.strokes.prefix(2).map(\.id))
         case "zoom":
             model.showsZoomWindow = true
             model.ruler = .level(at: CGPoint(x: 300, y: 330), zoom: 1)

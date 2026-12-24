@@ -64,7 +64,7 @@ struct SelectionMenu: View {
             button("Copy", "doc.on.doc") { model.copySelection() }
             button("Duplicate", "plus.square.on.square") { model.duplicateSelection() }
             if canRecolor {
-                MediaColorButton(label: "Colour", color: currentColor) { color in
+                MediaColorButton(label: "Colour", color: currentColor, isInk: true) { color in
                     if let color { model.recolorSelection(color) }
                 }
             }

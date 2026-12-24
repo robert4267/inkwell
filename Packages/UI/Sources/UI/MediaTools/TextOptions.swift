@@ -92,18 +92,18 @@ struct TextOptions: View {
 
     @ViewBuilder
     private func colorChoice(_ style: TextStyle) -> some View {
-        MediaColorRow(colors: Self.colors, current: style.color) { color in
+        MediaColorRow(colors: Self.colors, current: style.color, isInk: true) { color in
             model.changeTextStyle { $0.color = color }
         }
-        MediaColorButton(label: "Text colour", color: style.color) { color in
+        MediaColorButton(label: "Text colour", color: style.color, isInk: true,
+                         showsPlus: Self.colors.contains(style.color)) { color in
             if let color { model.changeTextStyle { $0.color = color } }
         }
     }
 
     @ViewBuilder
     private var extras: some View {
-        Button { stylesBox = true } label: { MediaTextLabel(text: "Box style") }
-            .buttonStyle(.plain)
+        MediaButton(label: "Box style", symbol: "square.dashed") { stylesBox = true }
             .popover(isPresented: $stylesBox) {
                 BoxStyleEditor(model: model).presentationCompactAdaptation(.popover)
             }
@@ -177,7 +177,7 @@ private struct BoxStyleEditor: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text(TextSizes.label(value)).foregroundStyle(.secondary).monospacedDigit()
+                Text(TextSizes.label(value)).foregroundStyle(ChromeColor.quiet).monospacedDigit()
             }
         } onIncrement: {
             change(min(value + step, range.upperBound))
@@ -190,7 +190,7 @@ private struct BoxStyleEditor: View {
     private func presets(_ style: TextStyle) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Presets").font(.subheadline).foregroundStyle(.secondary)
+                Text("Presets").font(.subheadline).foregroundStyle(ChromeColor.quiet)
                 Spacer()
                 Button("Save current") { model.media.savePreset(style) }.frame(minHeight: 44)
             }

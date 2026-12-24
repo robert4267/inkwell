@@ -22,14 +22,13 @@ struct ZoomWindowPanel: View {
     var body: some View {
         ZoomWindowDock(height: state.panelHeight, clearance: clearance) {
             VStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ZoomWindowHeader(model: model, shownHeight: shownHeight)
-                    Divider()
-                    writingArea
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
-                Color.clear.frame(height: clearance)
+                ZoomWindowHeader(model: model, shownHeight: shownHeight)
+                Divider()
+                writingArea.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+            .padding(.bottom, clearance)
+            .frame(maxHeight: .infinity, alignment: .top)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
             .background { BottomClearance { clearance = $0 } }

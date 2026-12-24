@@ -261,12 +261,32 @@ final class RichToolsTests: XCTestCase {
         XCTAssertEqual(after.items, [upper])
     }
 
-    func testCollapsingANoteLeavesItsInkInPlace() {
-        let note = RichInk.note(CGRect(x: 100, y: 100, width: 200, height: 200))
-        let page = RichInk.page([RichInk.line(120, 150, 220, 150)], items: [note])
-        let collapsed = note.with(frame: CGRect(x: 100, y: 100, width: 40, height: 40),
-                                  content: .stickyNote(StickyNote(color: .white, isCollapsed: true)))
-        XCTAssertFalse(ItemEditor.replace(collapsed, in: page).changesStrokes)
+    func testCollapsedNoteKeepsItsInk() throws {
+        for rotation in [CGFloat(0), 0.4] {
+            let note = RichInk.note(CGRect(x: 100, y: 100, width: 200, height: 200), rotation: rotation)
+            let onNote = RichInk.line(160, 190, 230, 200), beside = RichInk.line(400, 150, 480, 150)
+            let page = RichInk.page([onNote, beside], items: [note])
+            let collapsed = note.with(content: .stickyNote(StickyNote(color: .white, isCollapsed: true)))
+            let edit = ItemEditor.replace(collapsed, in: page)
+            let after = RichInk.apply(edit, to: page)
+            XCTAssertEqual(after.strokes, [beside])
+            XCTAssertEqual(after.applying(edit.inverse), page)
+
+            // Written where the open note was, so it does not belong to the note.
+            let later = RichInk.line(200, 220, 240, 220)
+            let busy = after.applying(after.appending(later))
+            XCTAssertEqual(ItemEditor.strokes(onNote: note.id, in: busy), [])
+
+            let moved = try XCTUnwrap(busy.items.first).with(frame: note.frame.offsetBy(dx: 30, dy: 40))
+            let elsewhere = RichInk.apply(ItemEditor.replace(moved, in: busy), to: busy)
+            let open = moved.with(content: .stickyNote(StickyNote(color: .white)))
+            let final = RichInk.apply(ItemEditor.replace(open, in: elsewhere), to: elsewhere)
+            XCTAssertEqual(final.strokes.map(\.id), [beside.id, later.id, onNote.id])
+            for (old, new) in zip(onNote.points, final.strokes[2].points) {
+                XCTAssertEqual(new.x, old.x + 30, accuracy: 0.01)
+                XCTAssertEqual(new.y, old.y + 40, accuracy: 0.01)
+            }
+        }
     }
 
     // MARK: Hit testing

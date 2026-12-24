@@ -14,6 +14,10 @@ struct ZoomWindowCanvas: UIViewRepresentable {
         view.input.tool = tool
         view.input.options = options
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ZoomWindowView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 120))
+    }
 }
 
 /// The writing area of the zoom window: a second view of the page with its own renderer and input.

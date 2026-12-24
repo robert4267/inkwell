@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// One pencil sample in canonical page space.
-public struct StrokePoint: Equatable, Sendable, Codable {
+public struct StrokePoint: Hashable, Sendable, Codable {
     public let x: Float
     public let y: Float
     /// Normalised pressure, 0...1.
@@ -110,7 +110,7 @@ public struct InkStyle: Hashable, Sendable, Codable {
     }
 }
 
-public struct Stroke: Identifiable, Equatable, Sendable, Codable {
+public struct Stroke: Identifiable, Hashable, Sendable, Codable {
     public let id: StrokeID
     public let style: InkStyle
     public let points: [StrokePoint]

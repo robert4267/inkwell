@@ -27,6 +27,28 @@ public enum ItemEditor {
         let old = page.items[index]
         var rewrite = PageRewrite(page)
         rewrite.items[index] = new
+        if case .stickyNote(let before) = old.content, case .stickyNote(var after) = new.content,
+           before.isCollapsed != after.isCollapsed {
+            if after.isCollapsed {
+                let places = ink(onNotes: [old.id], of: page)
+                rewrite.removedStrokes = places
+                if let intoNote = ElementTransform(noteSpace(of: old).inverted()) {
+                    after.ink = places.sorted().map { intoNote.apply(to: page.strokes[$0]) }
+                }
+            } else {
+                let taken = Set(page.strokes.map(\.id))
+                if let ontoPage = ElementTransform(noteSpace(of: new)) {
+                    rewrite.newStrokes = before.ink.map { stroke in
+                        let placed = ontoPage.apply(to: stroke)
+                        // A copied note still holds the IDs of the original's ink.
+                        return taken.contains(placed.id)
+                            ? Stroke(style: placed.style, points: placed.points) : placed
+                    }
+                }
+                after.ink = []
+            }
+            rewrite.items[index] = new.with(content: .stickyNote(after))
+        }
         guard old.frame != new.frame || old.rotation != new.rotation, !ItemGeometry.isConnector(old)
         else { return rewrite.edit }
 
@@ -157,8 +179,9 @@ public enum ItemEditor {
 
     /// Page indices of the strokes lying on any of the notes.
     static func ink(onNotes ids: Set<ItemID>, of page: PageDocument) -> Set<Int> {
+        // A collapsed note carries its ink itself.
         func isNote(_ item: PageItem) -> Bool {
-            if case .stickyNote = item.content { return true }
+            if case .stickyNote(let note) = item.content { return !note.isCollapsed }
             return false
         }
         guard page.items.contains(where: { ids.contains($0.id) && isNote($0) }) else { return [] }
@@ -173,6 +196,11 @@ public enum ItemEditor {
             }
         }
         return result
+    }
+
+    /// From a note's own space to the page.
+    private static func noteSpace(of item: PageItem) -> CGAffineTransform {
+        CGAffineTransform(translationX: item.frame.minX, y: item.frame.minY).concatenating(item.rotationTransform)
     }
 
     private static func noteTravel(from old: PageItem, to new: PageItem) -> CGAffineTransform {

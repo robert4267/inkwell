@@ -36,7 +36,7 @@ struct ColorPopover: View {
     private var history: some View {
         if settings.colorHistory.isEmpty {
             Text("Colours you pick appear here.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ChromeColor.quiet)
                 .frame(maxWidth: .infinity, minHeight: 88)
         } else {
             grid(settings.colorHistory)
@@ -59,7 +59,7 @@ struct ColorPopover: View {
     private var quickColors: some View {
         let colors = model.tools.preset.colors
         return VStack(alignment: .leading, spacing: 4) {
-            Text("Quick colours").font(.subheadline).foregroundStyle(.secondary)
+            Text("Quick colours").font(.subheadline).foregroundStyle(ChromeColor.quiet)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 6), spacing: 0) {
                 ForEach(colors, id: \.self) { color in
                     Button { model.send(.removePenColor(color)) } label: {

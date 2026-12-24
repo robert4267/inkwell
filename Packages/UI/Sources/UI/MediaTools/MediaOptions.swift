@@ -53,7 +53,7 @@ private struct ShapeOptions: View {
             }
         }
         MediaDivider()
-        MediaColorButton(label: "Line colour", color: look.color) { color in
+        MediaColorButton(label: "Line colour", color: look.color, isInk: true) { color in
             if let color { model.changeShapes { $0.color = color } }
         }
         lineMenu(look)

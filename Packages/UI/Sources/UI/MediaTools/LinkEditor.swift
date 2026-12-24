@@ -15,7 +15,7 @@ struct LinkEditor: View {
             if current != nil {
                 Button("Remove link", role: .destructive) { set(nil) }.frame(minHeight: 44)
             }
-            Text("Links open in read-only mode.").font(.footnote).foregroundStyle(.secondary)
+            Text("Links open in read-only mode.").font(.footnote).foregroundStyle(ChromeColor.quiet)
         }
         .padding(16)
         .frame(width: 300)

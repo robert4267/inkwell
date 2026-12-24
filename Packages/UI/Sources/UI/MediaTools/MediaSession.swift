@@ -159,7 +159,7 @@ extension EditorModel {
         send(.setNoteColor(color))
         func recolored(_ item: PageItem) -> PageItem {
             guard case .stickyNote(let note) = item.content else { return item }
-            return item.with(content: .stickyNote(StickyNote(color: color, text: note.text, isCollapsed: note.isCollapsed)))
+            return item.with(content: .stickyNote(StickyNote(color: color, text: note.text, isCollapsed: note.isCollapsed, ink: note.ink)))
         }
         if let draft = media.draft { media.draft = recolored(draft) } else { changeSelected(recolored) }
     }

@@ -162,13 +162,18 @@ public struct ShapeItem: Hashable, Sendable, Codable {
     public var isConnector: Bool { kind == .line || kind == .arrow || kind == .curvedArrow }
 }
 
-/// Ink written on a note stays ordinary page ink. The editor moves it along with the note.
+/// Ink written on an open note is ordinary page ink, which the editor moves along with the note.
+/// Collapsing the note takes that ink off the page and keeps it here.
 public struct StickyNote: Hashable, Sendable, Codable {
-    public let color: InkColor
-    public let text: TextBox
-    public let isCollapsed: Bool
+    public var color: InkColor
+    public var text: TextBox
+    public var isCollapsed: Bool
+    /// Only for a collapsed note. Measured from the top left corner of the unrotated note.
+    public var ink: [Stroke]
 
-    public init(color: InkColor, text: TextBox = TextBox(text: ""), isCollapsed: Bool = false) {
+    public init(color: InkColor, text: TextBox = TextBox(text: ""), isCollapsed: Bool = false,
+                ink: [Stroke] = []) {
+        self.ink = ink
         self.color = color
         self.text = text
         self.isCollapsed = isCollapsed

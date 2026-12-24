@@ -76,8 +76,12 @@ struct ElementTransform {
         case .text(let box):
             return .text(box.scaled(by: textScale))
         case .stickyNote(let note):
-            return .stickyNote(StickyNote(color: note.color, text: note.text.scaled(by: textScale),
-                                          isCollapsed: note.isCollapsed))
+            var new = note
+            new.text = note.text.scaled(by: textScale)
+            if textScale != 1, let grow = ElementTransform(CGAffineTransform(scaleX: textScale, y: textScale)) {
+                new.ink = note.ink.map(grow.apply(to:))
+            }
+            return .stickyNote(new)
         case .shape(let shape):
             let lineScale = abs(lines - 1) > 1e-6 ? lines : 1
             return .shape(shape.changing(width: shape.width * lineScale,

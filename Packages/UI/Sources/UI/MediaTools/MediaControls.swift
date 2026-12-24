@@ -59,10 +59,17 @@ struct MediaColorDot: View {
     /// Nil is drawn as an empty, crossed-out circle.
     let color: InkColor?
     var isOn = false
+    /// Shown the way the page draws it, where black turns white on dark paper.
+    var isInk = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var shown: InkColor? {
+        isInk && scheme == .dark ? color?.adapted(toDarkPaper: true) : color
+    }
 
     var body: some View {
         Circle()
-            .fill(color.map { Color(uiColor: $0.uiColor) } ?? .clear)
+            .fill(shown.map { Color(uiColor: $0.uiColor) } ?? .clear)
             .overlay { Circle().strokeBorder(.primary.opacity(0.2), lineWidth: 1) }
             .overlay {
                 if color == nil { Image(systemName: "line.diagonal").font(.system(size: 14)).foregroundStyle(.red) }
@@ -81,11 +88,12 @@ struct MediaColorDot: View {
 struct MediaColorRow: View {
     let colors: [InkColor]
     let current: InkColor?
+    var isInk = false
     let choose: (InkColor) -> Void
 
     var body: some View {
         ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-            Button { choose(color) } label: { MediaColorDot(color: color, isOn: color == current) }
+            Button { choose(color) } label: { MediaColorDot(color: color, isOn: color == current, isInk: isInk) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Colour \(index + 1)")
                 .accessibilityAddTraits(color == current ? .isSelected : [])
@@ -98,15 +106,20 @@ struct MediaColorButton: View {
     let label: String
     let color: InkColor?
     var allowsNone = false
+    var isInk = false
+    /// A plus instead of the colour, for a button that follows a row of colours showing it already.
+    var showsPlus = false
     let choose: (InkColor?) -> Void
     @State private var isOpen = false
 
     var body: some View {
-        Button { isOpen = true } label: { MediaColorDot(color: color) }
+        Button { isOpen = true } label: {
+            if showsPlus { MediaIcon(symbol: "plus") } else { MediaColorDot(color: color, isInk: isInk) }
+        }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
             .popover(isPresented: $isOpen) {
-                MediaPalette(title: label, color: color, allowsNone: allowsNone, choose: choose)
+                MediaPalette(title: label, color: color, allowsNone: allowsNone, isInk: isInk, choose: choose)
                     .presentationCompactAdaptation(.popover)
             }
     }
@@ -116,13 +129,16 @@ struct MediaPalette: View {
     let title: String
     let color: InkColor?
     let allowsNone: Bool
+    let isInk: Bool
     let choose: (InkColor?) -> Void
     @State private var custom: Color
 
-    init(title: String, color: InkColor?, allowsNone: Bool, choose: @escaping (InkColor?) -> Void) {
+    init(title: String, color: InkColor?, allowsNone: Bool, isInk: Bool,
+         choose: @escaping (InkColor?) -> Void) {
         self.title = title
         self.color = color
         self.allowsNone = allowsNone
+        self.isInk = isInk
         self.choose = choose
         _custom = State(initialValue: Color(uiColor: (color ?? .black).uiColor))
     }
@@ -140,7 +156,7 @@ struct MediaPalette: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 0), count: 6), spacing: 0) {
-                MediaColorRow(colors: Self.colors, current: color) { choose($0) }
+                MediaColorRow(colors: Self.colors, current: color, isInk: isInk) { choose($0) }
             }
             if allowsNone { Button("None") { choose(nil) }.frame(minHeight: 44) }
             ColorPicker("Custom colour", selection: $custom).frame(minHeight: 44)

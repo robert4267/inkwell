@@ -45,7 +45,7 @@ extension PageItem {
         case .stickyNote(let note):
             return with(content: .stickyNote(StickyNote(
                 color: note.color, text: box ?? TextBox(text: "", style: note.text.style),
-                isCollapsed: note.isCollapsed)))
+                isCollapsed: note.isCollapsed, ink: note.ink)))
         }
     }
 
