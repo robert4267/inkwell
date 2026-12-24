@@ -72,7 +72,7 @@ private struct LibraryEmpty: View {
                 Text(text).multilineTextAlignment(.center)
                 if state.tab == .documents {
                     Button { state.sheet = .newNotebook } label: {
-                        Text("New notebook").fontWeight(.semibold).padding(.horizontal, 10).frame(minHeight: 32)
+                        Text("New notebook").fontWeight(.semibold).foregroundStyle(.white).padding(.horizontal, 10).frame(minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
                 }
