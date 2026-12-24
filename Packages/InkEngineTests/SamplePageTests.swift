@@ -66,15 +66,7 @@ final class SamplePageTests: XCTestCase {
     }
 
     private func save(_ shot: InkSnapshot, name: String) throws {
-        let provider = try XCTUnwrap(CGDataProvider(data: Data(shot.pixels) as CFData))
-        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
-            | CGBitmapInfo.byteOrder32Little.rawValue)
-        let image = try XCTUnwrap(CGImage(
-            width: shot.width, height: shot.height, bitsPerComponent: 8, bitsPerPixel: 32,
-            bytesPerRow: shot.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)
-                ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false,
-            intent: .defaultIntent))
+        let image = try XCTUnwrap(shot.makeImage())
         // CI sets this. Elsewhere the page is only drawn, not saved.
         guard let folder = ProcessInfo.processInfo.environment["INKWELL_PREVIEWS"] else { return }
         let url = URL(fileURLWithPath: folder).appendingPathComponent("\(name).png")

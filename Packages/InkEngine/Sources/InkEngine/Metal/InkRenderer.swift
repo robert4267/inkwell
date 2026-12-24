@@ -4,17 +4,14 @@ import Dispatch
 import Metal
 import QuartzCore
 
-/// Pixels read back from an offscreen frame: BGRA, no row padding.
-public struct InkSnapshot: Sendable {
-    public let width: Int
-    public let height: Int
-    public let pixels: [UInt8]
-}
-
 /// Draws one page. Everything runs on a private serial queue, so neither the main thread nor
-/// a live frame ever waits for the other's work.
+/// a live frame ever waits for the other's work. Templates and items are painted by CoreGraphics
+/// on further background threads.
 public actor InkRenderer: InkRendering {
     private static let tilesInFlight = 4
+    private static let paintingsInFlight = 3
+    /// The zoom counts as settled after this many seconds without a change.
+    private static let settleDelay = 0.08
     private static let tileSlice = Duration.milliseconds(3)
     private static let toleratedFailures = 3
 
@@ -22,10 +19,15 @@ public actor InkRenderer: InkRendering {
                                             autoreleaseFrequency: .workItem)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
+    private let paintQueue = DispatchQueue(label: "app.inkwell.backdrop", qos: .userInitiated,
+                                           attributes: .concurrent, autoreleaseFrequency: .workItem)
+
     private let gpu: InkGPU
     private let shaper: any StrokeShaping
     private let mailbox: LiveInkMailbox
     private let counters: PerformanceCounters
+    private let backdrop: (any BackdropDrawing)?
+    private let thumbnailer: InkThumbnailer
     private let signals = RenderSignals()
     private let meter = FrameMeter()
 
@@ -34,6 +36,10 @@ public actor InkRenderer: InkRendering {
     private var pixelHeight = 0
     private var scale: CGFloat = 1
     private var transform = PageTransform.identity
+    /// When the zoom last changed. Nil once it has settled.
+    private var zoomChange: Double?
+    private var settleCheckScheduled = false
+    private var floatingPlacement = InkPlacement(.identity)
     private var pageID: PageID?
     private var pageSize = CGSize.zero
     private var paper = Paper()
@@ -44,22 +50,33 @@ public actor InkRenderer: InkRendering {
     private var tileWaiters: [CheckedContinuation<Void, Never>] = []
     private var liveCache: (generation: UInt64, shaped: ShapedStroke)?
 
-    public init(shaper: any StrokeShaping, mailbox: LiveInkMailbox, counters: PerformanceCounters) throws {
-        gpu = try InkGPU()
+    /// `memoryLimit` covers all textures of this renderer in bytes. Below 32 MB it also uses
+    /// smaller working textures. Two renderers on screen must share 64 MB between them.
+    public init(shaper: any StrokeShaping, mailbox: LiveInkMailbox, counters: PerformanceCounters,
+                backdrop: (any BackdropDrawing)? = nil, memoryLimit: Int = 64 << 20) throws {
+        gpu = try InkGPU(memoryLimit: memoryLimit)
         self.shaper = shaper
         self.mailbox = mailbox
         self.counters = counters
+        self.backdrop = backdrop
+        thumbnailer = InkThumbnailer(shaper: shaper, backdrop: backdrop)
     }
 
     // MARK: Page and view
 
     public func setPage(_ page: PageDocument, change: PageChange) {
-        if page.id != pageID || page.paper != paper { gpu.store.removeAllTiles() }
+        let isOtherPage = page.id != pageID
+        // Ink changes colour between light and dark paper.
+        if isOtherPage || page.paper.isDark != paper.isDark { gpu.store.removeAllTiles() }
+        if isOtherPage { _ = gpu.store.setFloating([], currentFrame: submittedFrame) }
         pageID = page.id
         pageSize = page.size
         paper = page.paper
         tileFailures = 0
-        let boxes = gpu.store.book.update(to: page, change: change, shaper: shaper)
+        let below = gpu.store.backdrop.update(to: page, drawing: backdrop)
+        let strokes = gpu.store.book.update(to: page, change: change, shaper: shaper)
+        var boxes: [SIMD4<Float>]?
+        if let below, let strokes { boxes = below + strokes }
         gpu.store.pageChanged(in: boxes, currentFrame: submittedFrame)
         // Tiles first, so erased ink is usually gone by the very next frame.
         requestTiles()
@@ -68,14 +85,64 @@ public actor InkRenderer: InkRendering {
 
     public func setTransform(_ transform: PageTransform) {
         guard transform != self.transform else { return }
+        // While zooming, existing tiles are stretched. Rendering every step would be wasted work.
+        if transform.zoom != self.transform.zoom, gpu.store.hasTiles {
+            zoomChange = CACurrentMediaTime()
+            scheduleSettleCheck(after: InkRenderer.settleDelay)
+        }
         self.transform = transform
         requestFrame()
         requestTiles()
     }
 
-    // Slice 2 fills these in.
-    public func setFloating(_ ink: FloatingInk?) {}
-    public func setHidden(_ items: Set<ItemID>) {}
+    private func scheduleSettleCheck(after delay: Double) {
+        guard !settleCheckScheduled else { return }
+        settleCheckScheduled = true
+        queue.asyncAfter(deadline: .now() + delay) {
+            self.assumeIsolated { $0.checkSettled() }
+        }
+    }
+
+    private func checkSettled() {
+        settleCheckScheduled = false
+        guard let zoomChange else { return }
+        let remaining = InkRenderer.settleDelay - (CACurrentMediaTime() - zoomChange)
+        if remaining > 0.001 {
+            scheduleSettleCheck(after: remaining)
+        } else {
+            self.zoomChange = nil
+            requestFrame()
+            requestTiles()
+        }
+    }
+
+    /// Shows strokes moved, scaled or turned while they are dragged. To drop them, call `setPage`
+    /// with the edit and then `setFloating(nil)`: a stroke the edit replaced stops floating at once
+    /// and appears at its new place, so no frame lacks it or shows it twice.
+    public func setFloating(_ ink: FloatingInk?) {
+        let transform = ink?.transform ?? .identity
+        let values = [transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty]
+        guard values.allSatisfy(\.isFinite) else { return }
+        floatingPlacement = InkPlacement(transform)
+        if gpu.store.setFloating(ink?.strokes ?? [], currentFrame: submittedFrame) { requestTiles() }
+        requestFrame()
+    }
+
+    public func setHidden(_ items: Set<ItemID>) {
+        let boxes = gpu.store.backdrop.setHidden(items)
+        guard !boxes.isEmpty else { return }
+        gpu.store.pageChanged(in: boxes, currentFrame: submittedFrame)
+        requestTiles()
+        requestFrame()
+    }
+
+    /// Takes effect at once. When handing memory to a second renderer, shrink this one first.
+    public func setMemoryLimit(_ bytes: Int) {
+        gpu.store.setMemoryLimit(bytes)
+        publishMemory()
+        requestFrame()
+        requestTiles()
+    }
 
     public func resize(to pixelSize: CGSize, scale: CGFloat) {
         pixelWidth = max(0, Int(pixelSize.width.rounded()))
@@ -104,6 +171,18 @@ public actor InkRenderer: InkRendering {
         queue.async { self.assumeIsolated { $0.setTransform(transform) } }
     }
 
+    public nonisolated func enqueueFloating(_ ink: FloatingInk?) {
+        queue.async { self.assumeIsolated { $0.setFloating(ink) } }
+    }
+
+    public nonisolated func enqueueHidden(_ items: Set<ItemID>) {
+        queue.async { self.assumeIsolated { $0.setHidden(items) } }
+    }
+
+    public nonisolated func enqueueMemoryLimit(_ bytes: Int) {
+        queue.async { self.assumeIsolated { $0.setMemoryLimit(bytes) } }
+    }
+
     nonisolated func enqueueResize(to pixelSize: CGSize, scale: CGFloat) {
         queue.async { self.assumeIsolated { $0.resize(to: pixelSize, scale: scale) } }
     }
@@ -127,7 +206,7 @@ public actor InkRenderer: InkRendering {
     private func adopt(_ layer: CAMetalLayer) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.device = gpu.device
+        layer.device = gpu.painter.device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
         // With two, one is on screen and the other waits its turn there, so the next frame can
@@ -182,7 +261,7 @@ public actor InkRenderer: InkRendering {
     private func present(on layer: CAMetalLayer, slot: Int) -> Bool {
         let view = viewport(width: pixelWidth, height: pixelHeight, scale: scale)
         let frame = submittedFrame + 1
-        let plan = gpu.store.plan(for: view, frame: frame)
+        let plan = gpu.store.plan(for: view, frame: frame, isSettled: zoomChange == nil)
         guard let drawable = layer.nextDrawable(),
               let commands = gpu.frameQueue.makeCommandBuffer() else { return false }
         // The newest pencil position is read only now, after any wait for the drawable.
@@ -206,16 +285,25 @@ public actor InkRenderer: InkRendering {
         InkViewport(width: width, height: height, scale: scale, transform: transform, pageSize: pageSize)
     }
 
-    /// Strokes drawn directly this frame: finished ones that tiles lack, then the live one.
+    /// Strokes drawn directly this frame: finished ones that tiles lack, then floating ones, then
+    /// the live one.
     private func collectStrokes(_ plan: FramePlan, view: InkViewport) -> StrokeBatcher {
         let live = shapeLiveStroke()
-        var strokes = StrokeBatcher()
+        if !plan.showsLifted || tileFailures >= InkRenderer.toleratedFailures { gpu.store.finishLifting() }
+        let isLifting = gpu.store.isLifting
+        let direct = isLifting ? plan.direct + plan.grounded : plan.direct
+        var strokes = StrokeBatcher(atlasSide: gpu.frameAtlasSide)
         for layer in InkLayer.allCases {
             if layer == .ink { strokes.beginInk() }
-            for item in plan.direct where item.layer == layer {
+            for item in direct where item.layer == layer {
                 guard let shaped = gpu.store.book[item.serial] else { continue }
                 strokes.add(shaped, color: InkPalette.strokeColor(shaped.stroke.style, on: paper),
                             projection: view.projection, clip: item.clip)
+            }
+            for serial in isLifting ? [] : gpu.store.book.floating {
+                guard let shaped = gpu.store.book[serial], shaped.layer == layer else { continue }
+                strokes.add(shaped, color: InkPalette.strokeColor(shaped.stroke.style, on: paper),
+                            projection: view.projection, clip: view.visible, placement: floatingPlacement)
             }
             if let live, live.layer == layer {
                 strokes.add(live, color: InkPalette.strokeColor(live.stroke.style, on: paper),
@@ -266,7 +354,7 @@ public actor InkRenderer: InkRendering {
 
     private func renderTiles() {
         signals.beginTiles()
-        guard isActive, layer != nil, pixelWidth > 0, pixelHeight > 0 else { return }
+        guard isActive, zoomChange == nil, layer != nil, pixelWidth > 0, pixelHeight > 0 else { return }
         startTiles(for: viewport(width: pixelWidth, height: pixelHeight, scale: scale), sliced: true)
         publishMemory()
     }
@@ -276,9 +364,11 @@ public actor InkRenderer: InkRendering {
     private func startTiles(for view: InkViewport, sliced: Bool) {
         guard tileFailures < InkRenderer.toleratedFailures else { return }
         let start = ContinuousClock.now
-        let keys = gpu.store.needed(for: view).keys
-        let needed = Set(keys)
-        for (index, work) in gpu.store.work(in: keys).enumerated() {
+        let (needed, paint, draw) = gpu.store.work(for: view)
+        for key in paint.prefix(max(0, InkRenderer.paintingsInFlight - gpu.store.paintingCount)) {
+            startPainting(key)
+        }
+        for (index, work) in draw.enumerated() {
             if gpu.store.jobCount >= InkRenderer.tilesInFlight { return }
             if sliced, index > 0,
                signals.isFramePending || start.duration(to: .now) > InkRenderer.tileSlice {
@@ -287,7 +377,8 @@ public actor InkRenderer: InkRendering {
             }
             // Set before reading the completed frame, so a frame ending in between still wakes us.
             signals.setStarved(true)
-            guard let texture = gpu.store.acquire(keeping: needed, completedFrame: signals.completedFrame)
+            guard let texture = gpu.store.acquire(keeping: needed, currentFrame: submittedFrame,
+                                                   completedFrame: signals.completedFrame)
             else { return }
             signals.setStarved(false)
             guard startTile(work, texture: texture) else {
@@ -296,6 +387,28 @@ public actor InkRenderer: InkRendering {
                 return
             }
         }
+    }
+
+    /// Paints template and items for one tile on another thread. `startTiles` picks up the result.
+    private func startPainting(_ key: TileKey) {
+        guard let backdrop, let page = gpu.store.backdrop.page else { return }
+        let hidden = gpu.store.backdrop.hidden
+        let contents = gpu.store.beginPainting(key)
+        paintQueue.async {
+            let pixels = BackdropPainter.paint(page, hiding: hidden, drawing: backdrop,
+                                               projection: key.projection,
+                                               width: TileKey.side, height: TileKey.side)
+            self.queue.async {
+                self.assumeIsolated { $0.finishPainting(key, contents: contents, pixels: pixels) }
+            }
+        }
+    }
+
+    private func finishPainting(_ key: TileKey, contents: TileContents, pixels: [UInt8]?) {
+        gpu.store.finishPainting(key, contents: contents, pixels: pixels)
+        if pixels == nil { tileFailures += 1 }
+        resumeTileWaiters()
+        requestTiles()
     }
 
     private func startTile(_ work: TileWork, texture: any MTLTexture) -> Bool {
@@ -315,11 +428,15 @@ public actor InkRenderer: InkRendering {
     private func finishTile(_ ticket: Int, succeeded: Bool) {
         gpu.store.finish(ticket, succeeded: succeeded, currentFrame: submittedFrame)
         tileFailures = succeeded ? 0 : tileFailures + 1
+        resumeTileWaiters()
+        requestFrame()
+        requestTiles()
+    }
+
+    private func resumeTileWaiters() {
         let waiters = tileWaiters
         tileWaiters = []
         for waiter in waiters { waiter.resume() }
-        requestFrame()
-        requestTiles()
     }
 
     private func publishMemory() {
@@ -337,27 +454,16 @@ public actor InkRenderer: InkRendering {
         let view = viewport(width: width, height: height, scale: scale)
         if waitForTiles { try await finishTiles(for: view) }
 
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        descriptor.storageMode = .private
-        let rowBytes = (width * 4 + 255) / 256 * 256
-        guard let target = gpu.device.makeTexture(descriptor: descriptor),
-              let buffer = gpu.device.makeBuffer(length: rowBytes * height, options: .storageModeShared),
+        guard let target = gpu.painter.makeTarget(width: width, height: height),
               let commands = gpu.frameQueue.makeCommandBuffer() else { throw InkRendererError.outOfMemory }
 
         let frame = submittedFrame + 1
-        let plan = gpu.store.plan(for: view, frame: frame)
+        let plan = gpu.store.plan(for: view, frame: frame, isSettled: waitForTiles || zoomChange == nil)
         let strokes = collectStrokes(plan, view: view)
         guard gpu.encodeFrame(plan, strokes: strokes, view: view, paper: paper, into: target,
                               arena: InstanceArena(), commands: commands),
-              let blit = commands.makeBlitCommandEncoder() else { throw InkRendererError.outOfMemory }
-        blit.copy(from: target, sourceSlice: 0, sourceLevel: 0,
-                  sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                  sourceSize: MTLSize(width: width, height: height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * height)
-        blit.endEncoding()
+              let readback = gpu.painter.encodeReadback(of: target, commands: commands)
+        else { throw InkRendererError.outOfMemory }
         submittedFrame = frame
         publishMemory()
 
@@ -370,20 +476,20 @@ public actor InkRenderer: InkRendering {
         commands.commit()
         for await result in results { try result.get() }
 
-        var pixels: [UInt8] = []
-        pixels.reserveCapacity(width * height * 4)
-        let raw = UnsafeRawBufferPointer(start: buffer.contents(), count: rowBytes * height)
-        for y in 0..<height {
-            pixels.append(contentsOf: raw[(y * rowBytes)..<(y * rowBytes + width * 4)])
-        }
-        return InkSnapshot(width: width, height: height, pixels: pixels)
+        return readback.snapshot()
+    }
+
+    /// The whole page, longer side `maxPixelSize`, for the page overview and page turns. Drawn
+    /// elsewhere, so it neither waits for this renderer nor touches its tiles.
+    public nonisolated func thumbnail(of page: PageDocument, maxPixelSize: Int) async throws -> InkSnapshot {
+        try await thumbnailer.thumbnail(of: page, maxPixelSize: maxPixelSize)
     }
 
     private func finishTiles(for view: InkViewport) async throws {
         while true {
             startTiles(for: view, sliced: false)
             if tileFailures >= InkRenderer.toleratedFailures { throw InkRendererError.tileRenderingFailed }
-            if gpu.store.jobCount > 0 {
+            if gpu.store.jobCount + gpu.store.paintingCount > 0 {
                 await withCheckedContinuation { tileWaiters.append($0) }
             } else if signals.isStarved, signals.completedFrame < submittedFrame {
                 try await Task.sleep(for: .milliseconds(1))

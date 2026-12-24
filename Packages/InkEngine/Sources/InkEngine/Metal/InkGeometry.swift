@@ -1,5 +1,6 @@
 import CoreContracts
 import CoreGraphics
+import Foundation
 import simd
 
 /// Half-open rectangle of whole pixels.
@@ -77,8 +78,10 @@ struct InkViewport: Sendable {
     var target: SIMD4<Float> { SIMD4(Float(width), Float(height), 0, 0) }
 }
 
+/// Back to front.
 enum InkLayer: UInt8, Sendable, CaseIterable {
-    case highlighter
+    /// Paper, template, page items and highlighter, together in one opaque picture.
+    case under
     case ink
 }
 
@@ -110,23 +113,26 @@ struct TileKey: Hashable, Sendable {
     }
 }
 
-/// Where the tiles of one zoom tier fall on the target.
+/// Where the tiles of one density fall on the target.
 struct TileGrid {
-    static let tiers = [1, 2, 4]
+    /// Zoom levels ink is kept at. A page fitted to the screen is already at about 2, so 16 is
+    /// about 800% of that.
+    static let tiers = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
 
+    /// Tile pixels per page point.
     let density: Double
     /// Target pixels per tile pixel.
     let magnification: Double
     private let offset: SIMD2<Double>
 
-    init(_ view: InkViewport, tier: Int) {
-        density = view.scale * Double(tier)
+    init(_ view: InkViewport, density: Double) {
+        self.density = density
         let ratio = view.projection.scale / density
         magnification = abs(ratio - 1) < 1e-6 ? 1 : ratio
         offset = view.projection.offset
     }
 
-    private var span: Double { Double(TileKey.stride) * magnification }
+    var span: Double { Double(TileKey.stride) * magnification }
 
     func rect(_ key: TileKey) -> PixelRect {
         PixelRect(x0: PixelRect.firstPixel(from: offset.x + Double(key.column) * span),
@@ -157,6 +163,53 @@ struct TileGrid {
             }
         }
         return result
+    }
+}
+
+/// Moves, scales and turns ink within the page.
+struct InkPlacement: Sendable {
+    /// First column, then second column of the matrix.
+    let linear: SIMD4<Double>
+    let shift: SIMD2<Double>
+    /// Line widths grow by the average scale, so a tip keeps its shape.
+    let widthScale: Double
+    let turn: Float
+    let isMirrored: Bool
+
+    init(_ transform: CGAffineTransform) {
+        linear = SIMD4(Double(transform.a), Double(transform.b), Double(transform.c), Double(transform.d))
+        shift = SIMD2(Double(transform.tx), Double(transform.ty))
+        let area = linear.x * linear.w - linear.y * linear.z
+        widthScale = abs(area).squareRoot()
+        turn = Float(atan2(linear.y, linear.x))
+        isMirrored = area < 0
+    }
+
+    /// Places a node's centre (x, y) and half sizes (z, w).
+    func place(_ shape: SIMD4<Float>) -> SIMD4<Float> {
+        let x = Double(shape.x)
+        let y = Double(shape.y)
+        return SIMD4(Float(linear.x * x + linear.z * y + shift.x),
+                     Float(linear.y * x + linear.w * y + shift.y),
+                     shape.z * Float(widthScale), shape.w * Float(widthScale))
+    }
+
+    /// Bounds of a placed stroke, slightly generous.
+    func box(of shaped: ShapedStroke) -> SIMD4<Float> {
+        let box = shaped.box
+        guard box.x <= box.z, box.y <= box.w else { return box }
+        var low = SIMD2<Float>(repeating: .infinity)
+        var high = SIMD2<Float>(repeating: -.infinity)
+        for x in [box.x, box.z] {
+            for y in [box.y, box.w] {
+                let placed = place(SIMD4<Float>(x, y, 0, 0))
+                let corner = SIMD2<Float>(placed.x, placed.y)
+                low = simd_min(low, corner)
+                high = simd_max(high, corner)
+            }
+        }
+        let reach = shaped.reach * Float(widthScale)
+        return SIMD4(low.x - reach, low.y - reach, high.x + reach, high.y + reach)
     }
 }
 

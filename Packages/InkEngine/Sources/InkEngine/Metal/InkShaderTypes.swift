@@ -21,10 +21,14 @@ struct InkNodeGPU: Sendable {
     }
 }
 
-/// Stride 48.
+/// Stride 64.
 struct CoverageUniforms {
     var clip: SIMD4<Float>
-    var transform: SIMD4<Float>
+    /// Page points to atlas pixels: first column, then second column.
+    var linear: SIMD4<Float>
+    /// Offset x, offset y, atlas side, half-width scale.
+    var place: SIMD4<Float>
+    /// Dash period, dash length, tip angle sign, tip angle offset.
     var pattern: SIMD4<Float>
 }
 
@@ -45,9 +49,17 @@ struct QuadUniforms {
 
 /// Paper colours and how highlighter behaves on each.
 enum InkPalette {
+    /// Rounded to whole 8-bit steps, so CoreGraphics and Metal land on the same value.
     static func fill(_ paper: Paper) -> SIMD4<Float> {
+        let bytes = fillBytes(paper)
+        return SIMD4<Float>(Float(bytes.x) / 255, Float(bytes.y) / 255, Float(bytes.z) / 255, 1)
+    }
+
+    /// Red, green, blue.
+    static func fillBytes(_ paper: Paper) -> SIMD3<UInt8> {
+        func byte(_ value: Float) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
         let color = paper.background
-        return SIMD4(color.red, color.green, color.blue, 1)
+        return SIMD3(byte(color.red), byte(color.green), byte(color.blue))
     }
 
     /// The area around the page.

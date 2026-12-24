@@ -7,10 +7,11 @@ struct InkNodeGPU {            // 32 bytes
     float4 extra;              // angle, opacity, distance, unused
 };
 
-struct CoverageUniforms {      // 48 bytes
+struct CoverageUniforms {      // 64 bytes
     float4 clip;               // atlas pixels: min x, min y, max x, max y
-    float4 transform;          // page-to-atlas scale, offset x, offset y, atlas side
-    float4 pattern;            // period and dash length in page points, 0 when solid
+    float4 linear;             // page points to atlas pixels: first column, second column
+    float4 place;              // offset x, offset y, atlas side, half-width scale
+    float4 pattern;            // period and dash length (0 when solid), tip angle sign and offset
 };
 
 struct CompositeInstance {     // 64 bytes
@@ -50,10 +51,11 @@ vertex CoverageVarying coverageVertex(uint vertexID [[vertex_id]],
                                       constant CoverageUniforms &u [[buffer(1)]]) {
     InkNodeGPU a = nodes[segment];
     InkNodeGPU b = nodes[segment + 1];
-    float scale = u.transform.x;
-    float2 pa = a.shape.xy * scale + u.transform.yz;
-    float2 pb = b.shape.xy * scale + u.transform.yz;
-    float4 radii = float4(a.shape.zw, b.shape.zw) * scale;
+    float2x2 linear = float2x2(u.linear.xy, u.linear.zw);
+    float2 pa = linear * a.shape.xy + u.place.xy;
+    float2 pb = linear * b.shape.xy + u.place.xy;
+    float4 radii = float4(a.shape.zw, b.shape.zw) * u.place.w;
+    float2 angles = float2(a.extra.x, b.extra.x) * u.pattern.z + u.pattern.w;
 
     float reach = max(max(max(radii.x, radii.y), max(radii.z, radii.w)), 0.5) + 1.0;
     float2 along = pb - pa;
@@ -65,14 +67,14 @@ vertex CoverageVarying coverageVertex(uint vertexID [[vertex_id]],
                       + across * mix(-reach, reach, corner.y);
 
     // A tip looks the same after half a turn.
-    float turn = b.extra.x - a.extra.x;
+    float turn = angles.y - angles.x;
     turn -= M_PI_F * rint(turn / M_PI_F);
 
     CoverageVarying out;
-    out.position = clipPosition(pixel, u.transform.ww);
+    out.position = clipPosition(pixel, u.place.zz);
     out.ends = float4(pa, pb);
     out.radii = radii;
-    out.blend = float4(a.extra.x, turn, a.extra.y, b.extra.y);
+    out.blend = float4(angles.x, turn, a.extra.y, b.extra.y);
     out.distances = float2(a.extra.z, b.extra.z);
     return out;
 }
@@ -243,4 +245,11 @@ fragment float4 tileFragment(QuadVarying in [[stage_in]],
                              texture2d<float> tile [[texture(0)]]) {
     constexpr sampler tileSampler(coord::normalized, address::clamp_to_edge, filter::linear);
     return tile.sample(tileSampler, in.texel / 512.0);
+}
+
+// Under tiles cover everything. CoreGraphics leaves their alpha undefined.
+fragment float4 opaqueTileFragment(QuadVarying in [[stage_in]],
+                                   texture2d<float> tile [[texture(0)]]) {
+    constexpr sampler tileSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+    return float4(tile.sample(tileSampler, in.texel / 512.0).rgb, 1.0);
 }

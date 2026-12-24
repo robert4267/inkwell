@@ -115,7 +115,7 @@ private func spiral(count: Int, centre: Float, spacing: Float) -> [(Float, Float
 final class InkRendererTests: XCTestCase {
     func testSharedStructLayouts() {
         XCTAssertEqual(MemoryLayout<InkNodeGPU>.stride, 32)
-        XCTAssertEqual(MemoryLayout<CoverageUniforms>.stride, 48)
+        XCTAssertEqual(MemoryLayout<CoverageUniforms>.stride, 64)
         XCTAssertEqual(MemoryLayout<CompositeInstance>.stride, 64)
         XCTAssertEqual(MemoryLayout<QuadUniforms>.stride, 48)
     }
@@ -183,7 +183,7 @@ final class InkRendererTests: XCTestCase {
     func testNoSeamAcrossTiles() async throws {
         let size = CGSize(width: 500, height: 200)
         let ink = InkColor(red: 0.1, green: 0.2, blue: 0.8, alpha: 0.6)
-        // Tiles meet at x = 255 at 100% and every 127.5 points at 150%.
+        // Tiles meet every 255 points at 100% and every 170 points at 150%.
         for zoom in [1.0, 1.5] as [CGFloat] {
             let rig = try Rig()
             let here = stroke([(200, 60), (300, 80)], color: ink)
@@ -320,7 +320,7 @@ final class InkRendererTests: XCTestCase {
         let big = page(strokes, size: CGSize(width: CGFloat(extent), height: CGFloat(extent)))
         let rig = try Rig()
         let screen = CGSize(width: 1180, height: 820)
-        // 110% would need four times the screen's pixels in each layer.
+        // 110% does not fit at the next zoom tier up.
         for (zoom, x) in [(4, -400), (1.1, 0), (4, -2000)] as [(CGFloat, CGFloat)] {
             let shot = try await rig.shoot(big, zoom: zoom, origin: CGPoint(x: x, y: x), size: screen)
             XCTAssertEqual(shot.width, 2360)
