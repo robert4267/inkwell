@@ -6,7 +6,7 @@ import UIKit
 /// Draws the few marks templates are made of. Straight lines land on whole pixels, in page
 /// coordinates, so every tile agrees on where they are.
 struct TemplatePen {
-    enum Tone { case line, strong, label, wash }
+    enum Tone { case line, strong, label, wash, margin }
     enum Anchor { case left, center }
 
     let context: CGContext
@@ -33,7 +33,9 @@ struct TemplatePen {
         case .strong: isCustom ? 1 : 0.5
         case .label: isCustom ? 1 : 0.68
         case .wash: 0.08
+        case .margin: isCustom ? 1 : 0.6
         }
+        let tint = tone == .margin && !isCustom ? InkColor(red: 0.87, green: 0.30, blue: 0.30) : self.tint
         let a = amount * tint.alpha
         func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * a }
         return InkColor(red: mix(background.red, tint.red), green: mix(background.green, tint.green),
@@ -80,19 +82,45 @@ struct TemplatePen {
         context.strokePath()
     }
 
-    /// Dots at every crossing of the two rows of positions.
-    func dots(x: (first: CGFloat, count: Int), y: (first: CGFloat, count: Int), spacing: CGFloat) {
+    func oval(_ area: CGRect, _ tone: Tone) {
+        guard area.insetBy(dx: -1, dy: -1).intersects(rect) else { return }
+        context.setStrokeColor(color(tone))
+        context.setLineWidth(thickness(.line))
+        context.strokeEllipse(in: area)
+    }
+
+    /// Lines at any angle. One path, so crossings are no darker than the lines.
+    func segments(_ lines: [(CGPoint, CGPoint)], _ tone: Tone = .line) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setLineCap(.round)
+        for (from, to) in lines {
+            let box = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x),
+                             height: abs(to.y - from.y))
+            guard box.insetBy(dx: -1, dy: -1).intersects(rect) else { continue }
+            context.move(to: from)
+            context.addLine(to: to)
+        }
+        context.setStrokeColor(color(tone))
+        context.setLineWidth(thickness(.line))
+        context.strokePath()
+    }
+
+    /// Dots at every crossing of the two rows of positions. Rows are `spacing` apart unless given.
+    func dots(x: (first: CGFloat, count: Int), y: (first: CGFloat, count: Int), spacing: CGFloat,
+              rowSpacing: CGFloat? = nil) {
+        let rowSpacing = rowSpacing ?? spacing
         let radius: CGFloat = 0.65
-        func visible(_ first: CGFloat, _ count: Int, _ low: CGFloat, _ high: CGFloat) -> Range<Int> {
+        func visible(_ first: CGFloat, _ count: Int, _ spacing: CGFloat, _ low: CGFloat, _ high: CGFloat) -> Range<Int> {
             let from = max(0, Int(((low - radius - first) / spacing).rounded(.up)))
             let to = min(count - 1, Int(((high + radius - first) / spacing).rounded(.down)))
             return from <= to ? from..<(to + 1) : 0..<0
         }
-        let columns = visible(x.first, x.count, rect.minX, rect.maxX)
-        for row in visible(y.first, y.count, rect.minY, rect.maxY) {
+        let columns = visible(x.first, x.count, spacing, rect.minX, rect.maxX)
+        for row in visible(y.first, y.count, rowSpacing, rect.minY, rect.maxY) {
             for column in columns {
                 context.addEllipse(in: CGRect(x: x.first + CGFloat(column) * spacing - radius,
-                                              y: y.first + CGFloat(row) * spacing - radius,
+                                              y: y.first + CGFloat(row) * rowSpacing - radius,
                                               width: radius * 2, height: radius * 2))
             }
         }

@@ -33,7 +33,8 @@ struct ZoomWindowPage: Equatable, Sendable {
             let skipped = max(0, ((grid.spacing - grid.firstLine) / grid.spacing).rounded(.up))
             let first = grid.firstLine + skipped * grid.spacing
             // Ruled paper always leaves at least one and a half rows free below its last line.
-            let isRuled = [.ruledNarrow, .ruledWide, .cornell].contains(template)
+            let isRuled = [.ruledNarrow, .ruledWide, .ruledExtraWide, .ruledMargin, .cornell, .cornellDotted,
+                           .cornellSquared].contains(template)
             let bottom = size.height - (isRuled ? grid.spacing * 1.5 : 0)
             let rows = ((bottom - first) / grid.spacing + 0.0001).rounded(.down)
             return Lines(first: first, spacing: grid.spacing, last: max(0, Int(rows)))

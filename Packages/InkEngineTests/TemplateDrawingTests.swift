@@ -113,7 +113,8 @@ final class TemplateDrawingTests: XCTestCase {
 
     func testDrawnLinesAreWhereLineGridSaysTheyAre() throws {
         let scale: CGFloat = 4
-        for kind in [PaperTemplate.Kind.ruledNarrow, .ruledWide, .squared, .cornell] {
+        for kind in [PaperTemplate.Kind.ruledNarrow, .ruledWide, .squared, .cornell, .ruledExtraWide, .ruledMargin,
+                     .smallSquares, .largeSquares] {
             for size in [PageSize.standard.size(), PageSize.a5.size(landscape: true), PageSize.a7.size()] {
                 let page = self.page(kind, size)
                 let grid = try XCTUnwrap(BackdropRenderer().lineGrid(for: page))
@@ -145,7 +146,8 @@ final class TemplateDrawingTests: XCTestCase {
         XCTAssertEqual(renderer.lineGrid(for: page(.ruledWide))?.spacing, 22.6)
         XCTAssertEqual(renderer.lineGrid(for: page(.ruledNarrow))?.spacing, 18)
         XCTAssertEqual(try XCTUnwrap(renderer.lineGrid(for: page(.dotted))).spacing, 14.17, accuracy: 0.01)
-        for kind in [PaperTemplate.Kind.blank, .music, .dailyPlanner, .weeklyPlanner, .monthlyPlanner, .imported] {
+        for kind in [PaperTemplate.Kind.blank, .music, .dailyPlanner, .weeklyPlanner, .monthlyPlanner, .imported,
+                     .graphAxes, .storyboard, .todoList, .piano] {
             XCTAssertNil(renderer.lineGrid(for: page(kind)), "\(kind)")
         }
     }
@@ -155,15 +157,16 @@ final class TemplateDrawingTests: XCTestCase {
             for size in [CGSize(width: 300, height: 400), CGSize(width: 400, height: 300),
                          CGSize(width: 210, height: 298)] {
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: -20, dy: -20)
-                let drawn = try BackdropShot(page(kind, size), rect: rect)
-                let changed = try XCTUnwrap(drawn.changes(from: try BackdropShot(page(.blank, size), rect: rect)))
+                let drawn = try BackdropShot(page(kind, size), rect: rect, scale: 1)
+                let changed = try XCTUnwrap(drawn.changes(from: try BackdropShot(page(.blank, size), rect: rect, scale: 1)))
                 XCTAssertTrue(CGRect(origin: .zero, size: size).contains(changed), "\(kind) \(changed)")
             }
         }
     }
 
     func testMarginsAreEven() throws {
-        for kind in [PaperTemplate.Kind.ruledNarrow, .ruledWide, .dotted, .music] {
+        for kind in [PaperTemplate.Kind.ruledNarrow, .ruledWide, .dotted, .music, .largeDots, .graphAxes,
+                     .piano, .guitarTab] {
             for preset in PageSize.presets {
                 let size = preset.size(landscape: true)
                 let changed = try XCTUnwrap(try BackdropShot(page(kind, size))
@@ -176,7 +179,7 @@ final class TemplateDrawingTests: XCTestCase {
 
     func testTilesMatchOneLargeDrawing() throws {
         for kind in Self.drawnKinds {
-            XCTAssertLessThan(try BackdropShot.seams(page(kind)), 0.0002, "\(kind)")
+            XCTAssertLessThan(try BackdropShot.seams(page(kind), scale: 1), 0.0002, "\(kind)")
         }
     }
 

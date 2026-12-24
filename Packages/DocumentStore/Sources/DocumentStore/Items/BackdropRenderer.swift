@@ -29,8 +29,7 @@ public struct BackdropRenderer: BackdropDrawing {
         switch page.paper.template.kind {
         case .blank: break
         case .imported: if page.paper.template.asset != nil { return true }
-        case .dotted, .squared, .ruledNarrow, .ruledWide, .cornell, .music, .dailyPlanner,
-             .weeklyPlanner, .monthlyPlanner: return true
+        default: return true
         }
         return page.items.contains { !hiding.contains($0.id) }
     }

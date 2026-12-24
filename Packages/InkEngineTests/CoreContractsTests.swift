@@ -59,7 +59,7 @@ final class CoreContractsTests: XCTestCase {
         XCTAssertEqual(InkTool.allCases.map(\.rawValue), [1, 2, 3, 4, 5, 6])
         XCTAssertEqual(StrokePattern.allCases.map(\.rawValue), [1, 2, 3])
         XCTAssertEqual(PaperColor.allCases.map(\.rawValue), [1, 2, 3])
-        XCTAssertEqual(PaperTemplate.Kind.allCases.map(\.rawValue), Array(1...11))
+        XCTAssertEqual(PaperTemplate.Kind.allCases.map(\.rawValue), Array(1...74))
         XCTAssertEqual(ShapeItem.Kind.allCases.map(\.rawValue), Array(1...7))
         XCTAssertEqual(PageFileFormat.magic, Array("INKP".utf8))
         XCTAssertEqual(PageFileFormat.Tag.stroke.rawValue, 0x10)

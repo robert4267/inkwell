@@ -6,8 +6,8 @@ import Foundation
 struct PlannerDrawing {
     let size: CGSize
     let pen: TemplatePen
-    private let unit: CGFloat
-    private let content: CGRect
+    let unit: CGFloat
+    let content: CGRect
 
     init(size: CGSize, pen: TemplatePen) {
         self.size = size
@@ -84,28 +84,34 @@ struct PlannerDrawing {
     // MARK: Parts
 
     /// Below the line at the top of the page.
-    private var body: CGRect {
+    var body: CGRect {
         let header = 44 * unit
         return CGRect(x: content.minX, y: content.minY + header, width: content.width,
                       height: content.height - header)
     }
 
-    private func drawField(_ title: String, to end: CGFloat) {
-        let baseline = content.minY + 16 * unit
-        pen.label(title, at: CGPoint(x: content.minX, y: baseline), size: 14 * unit, bold: true)
-        pen.horizontal(baseline + 4 * unit, from: content.minX, to: end, .strong)
+    func drawField(_ title: String, from start: CGFloat? = nil, to end: CGFloat) {
+        let baseline = content.minY + 16 * unit, start = start ?? content.minX
+        pen.label(title, at: CGPoint(x: start, y: baseline), size: fitting(title, 14 * unit, end - start), bold: true)
+        pen.horizontal(baseline + 4 * unit, from: start, to: end, .strong)
+    }
+
+    /// `size`, or less when bold text would be wider than `width`.
+    private func fitting(_ text: String, _ size: CGFloat, _ width: CGFloat) -> CGFloat {
+        size * min(1, max(0, width) / max(pen.width(of: text, size: size, bold: true), 1))
     }
 
     /// Returns the space below the title.
-    private func drawSection(_ title: String, in area: CGRect) -> CGRect {
-        pen.label(title, at: CGPoint(x: area.minX, y: area.minY + 10 * unit), size: 10.5 * unit, bold: true)
+    func drawSection(_ title: String, in area: CGRect) -> CGRect {
+        pen.label(title, at: CGPoint(x: area.minX, y: area.minY + 10 * unit),
+                  size: fitting(title, 10.5 * unit, area.width), bold: true)
         let line = 16 * unit
         pen.horizontal(area.minY + line, from: area.minX, to: area.maxX, .strong)
         return CGRect(x: area.minX, y: area.minY + line, width: area.width, height: max(0, area.height - line))
     }
 
     /// Evenly spaced lines. The last one is on the bottom edge.
-    private func drawRows(in area: CGRect, count: Int? = nil, checkboxes: Bool = false) {
+    func drawRows(in area: CGRect, count: Int? = nil, checkboxes: Bool = false) {
         let rows = count ?? max(1, Int(area.height / (21 * unit)))
         let height = area.height / CGFloat(rows)
         let box = min(10 * unit, height * 0.6)
@@ -124,7 +130,7 @@ struct PlannerDrawing {
     }
 
     /// Row by row.
-    private func split(_ area: CGRect, columns: Int, rows: Int, gap: CGFloat) -> [CGRect] {
+    func split(_ area: CGRect, columns: Int, rows: Int, gap: CGFloat) -> [CGRect] {
         let width = (area.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
         let height = (area.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
         return (0..<columns * rows).map { i in

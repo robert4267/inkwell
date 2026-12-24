@@ -188,6 +188,8 @@ struct TemplateSheet: View {
     @State private var choice: TemplateChoice
     @State private var isImporting = false
     @State private var importFailed = false
+    /// Nil shows every group.
+    @State private var group: TemplateGallery.Group?
     @Environment(\.dismiss) private var dismiss
 
     init(model: EditorModel, purpose: Purpose) {
@@ -206,10 +208,11 @@ struct TemplateSheet: View {
                 VStack(alignment: .leading, spacing: 24) {
                     if isNew { TemplateSizeOptions(choice: $choice) }
                     TemplateColorOptions(choice: $choice)
-                    ForEach(TemplateGallery.Group.allCases) { group in
+                    groups
+                    ForEach(TemplateGallery.Group.allCases.filter { group == nil || group == $0 }) { group in
                         section(group)
                     }
-                    imported
+                    if group == nil { imported }
                 }
                 .padding(20)
             }
@@ -235,6 +238,30 @@ struct TemplateSheet: View {
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 16, alignment: .top)]
+    }
+
+    private var groups: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                groupButton("All", nil)
+                ForEach(TemplateGallery.Group.allCases) { groupButton($0.rawValue, $0) }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func groupButton(_ title: String, _ value: TemplateGallery.Group?) -> some View {
+        let isChosen = group == value
+        return Button { group = value } label: {
+            Text(title)
+                .foregroundStyle(isChosen ? ChromeColor.accent : ChromeColor.ink)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(isChosen ? ChromeColor.accent.opacity(0.15) : Color.primary.opacity(0.06), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     private func section(_ group: TemplateGallery.Group) -> some View {
