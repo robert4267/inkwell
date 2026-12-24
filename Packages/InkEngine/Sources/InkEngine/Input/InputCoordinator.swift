@@ -6,29 +6,60 @@ import UIKit
 public final class InputCoordinator: NSObject {
     public weak var delegate: (any InkInputDelegate)?
     /// Changing it mid-stroke takes effect from the next stroke.
-    public var tool: ActiveTool = .ink(InkStyle(tool: .ballPen, color: .black, width: 1.5))
+    public var tool: ActiveTool = .ink(InkStyle(tool: .ballPen, color: .black, width: 1.5)) {
+        didSet { if tool != oldValue { updateFingerRole() } }
+    }
     public var transform: PageTransform = .identity
-    public var fingerDraws = false
+    /// Changing them mid-stroke takes effect from the next stroke.
+    public var options = InputOptions() {
+        didSet { if options.fingerDraws != oldValue.fingerDraws { updateFingerRole() } }
+    }
+    /// Without one, draw and hold is off.
+    public var recognizer: (any ShapeRecognizing)?
+
+    weak var viewport: ViewportController?
+    /// The view that takes the touches.
+    var touchView: UIView? { captureView }
+    /// Whether a single finger does the tool's work instead of scrolling.
+    var fingerActs: Bool { options.fingerDraws && tool != .readOnly }
 
     private struct Settling {
         var accumulator: StrokeAccumulator
         let delivered: Stroke
+        let guide: RulerGuide?
     }
 
     private static let palmCooldown: TimeInterval = 0.25
     private static let correctionWindow: Duration = .milliseconds(500)
     /// Ordinary writing pressure, for touches that cannot measure force.
     private static let neutralForce: CGFloat = 0.25
+    /// View points from a ruler edge within which ink follows it.
+    private static let rulerReach: CGFloat = 12
 
     private let mailbox: LiveInkMailbox
     private let counters: PerformanceCounters
     private var captureView: TouchCaptureView?
     private var feedback: UICanvasFeedbackGenerator?
 
+    private var singleTap: UITapGestureRecognizer?
+    private var doubleTap: UITapGestureRecognizer?
+
     private var activeTouch: UITouch?
-    /// Nil while the active touch erases.
+    /// The tool the active touch started with.
+    private var activeTool: ActiveTool = .readOnly
+    /// Nil unless the active touch draws.
     private var ink: StrokeAccumulator?
+    private var guide: RulerGuide?
+    /// First sample of a stroke that is kept straight.
+    private var lineStart: StrokePoint?
+    /// Nil when the stroke cannot turn into a shape.
+    private var hold: HoldDetector?
+    private var heldShape: HeldShape?
+    private var holdWatch: Task<Void, Never>?
     private var eraserTail: CGPoint?
+    private var tap = TapDetector()
+    /// Path held back until it is clear that the touch is not a tap.
+    private var unsentTrace: [CGPoint]?
     /// Finished strokes still waiting for force or angle corrections.
     private var settling: [StrokeID: Settling] = [:]
     private var lastPencilLift = -TimeInterval.infinity
@@ -61,11 +92,27 @@ public final class InputCoordinator: NSObject {
         undo.require(toFail: redo)
         undo.require(toFail: display)
         redo.require(toFail: display)
-        for recognizer in [undo, redo, display] { capture.addGestureRecognizer(recognizer) }
+        let single = fingerTap(fingers: 1, action: #selector(fingerTapped(_:)))
+        let double = fingerTap(fingers: 1, taps: 2, action: #selector(fingerDoubleTapped(_:)))
+        single.require(toFail: double)
+        singleTap = single
+        doubleTap = double
+        for recognizer in [undo, redo, display, single, double] {
+            capture.addGestureRecognizer(recognizer)
+        }
+        updateFingerRole()
 
         capture.addGestureRecognizer(
             UIHoverGestureRecognizer(target: self, action: #selector(hoverChanged(_:))))
         capture.addInteraction(UIPencilInteraction(delegate: self))
+    }
+
+    private func updateFingerRole() {
+        // Touches of an acting finger arrive in the capture view, taps included.
+        singleTap?.isEnabled = !fingerActs
+        // The pointer tool's taps should not have to wait for a possible second one.
+        doubleTap?.isEnabled = !fingerActs && tool != .pointer
+        viewport?.fingerRoleChanged()
     }
 
     private func fingerTap(fingers: Int, taps: Int = 1, action: Selector) -> UITapGestureRecognizer {
@@ -85,13 +132,14 @@ public final class InputCoordinator: NSObject {
         if let pencil = touches.first(where: { $0.type == .pencil }) {
             guard !isPencilDown else { return }
             cancelStroke()
+            viewport?.pencilDidLand()
             begin(pencil, with: event)
             return
         }
         guard !isRejectingFingers, touches.contains(where: { $0.type == .direct }) else { return }
         if activeTouch != nil {
             cancelStroke()
-        } else if fingerDraws, let finger = touches.first, fingerCount(in: event) == 1 {
+        } else if fingerActs, let finger = touches.first, fingerCount(in: event) == 1 {
             begin(finger, with: event)
         }
     }
@@ -104,11 +152,10 @@ public final class InputCoordinator: NSObject {
     fileprivate func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = activeTouch, touches.contains(touch) else { return }
         advance(touch, with: event, phase: .ended)
+        let finished = ink
+        let guide = self.guide
         releaseTouch()
-        if let finished = ink {
-            ink = nil
-            finish(finished)
-        }
+        if let finished { finish(finished, guide: guide) }
     }
 
     fileprivate func touchesCancelled(_ touches: Set<UITouch>) {
@@ -122,13 +169,13 @@ public final class InputCoordinator: NSObject {
             guard let index = touch.estimationUpdateIndex?.intValue else { continue }
             let update = point(from: touch)
             let isFinal = touch.estimatedPropertiesExpectingUpdates.isEmpty
-            if ink?.resolve(index, with: update, isFinal: isFinal) == true {
+            if ink?.resolve(index, with: guide?.project(update) ?? update, isFinal: isFinal) == true {
                 liveChanged = true
                 continue
             }
-            for id in Array(settling.keys)
-            where settling[id]?.accumulator.resolve(index, with: update, isFinal: isFinal) == true {
-                break
+            for (id, entry) in settling {
+                let guided = entry.guide?.project(update) ?? update
+                if settling[id]?.accumulator.resolve(index, with: guided, isFinal: isFinal) == true { break }
             }
         }
         if liveChanged { publish() }
@@ -148,11 +195,29 @@ public final class InputCoordinator: NSObject {
 
     private func begin(_ touch: UITouch, with event: UIEvent?) {
         activeTouch = touch
-        eraserTail = nil
+        activeTool = tool
         rate = SampleRateMeter()
-        if case .ink(let style) = tool { ink = StrokeAccumulator(style: style) } else { ink = nil }
+        tap = TapDetector(at: touch.location(in: captureView), time: touch.timestamp)
+        switch tool {
+        case .ink(let style): beginInk(style, at: touch)
+        case .lasso, .pointer: unsentTrace = []
+        case .eraser, .laser, .readOnly: break
+        }
         endHover()
         advance(touch, with: event, phase: .began)
+    }
+
+    private func beginInk(_ style: InkStyle, at touch: UITouch) {
+        ink = StrokeAccumulator(style: style)
+        guide = options.ruler.flatMap {
+            RulerGuide($0, near: pageLocation(of: touch), reach: Self.rulerReach / transform.zoom)
+        }
+        if options.straightTools.contains(style.tool) {
+            lineStart = inkPoint(from: touch)
+        } else if guide == nil, options.drawAndHold, recognizer != nil {
+            hold = HoldDetector()
+            watchForHold()
+        }
     }
 
     private func advance(_ touch: UITouch, with event: UIEvent?, phase: InputPhase) {
@@ -162,19 +227,101 @@ public final class InputCoordinator: NSObject {
             counters.update { $0.pencilHertz = hertz }
         }
 
-        guard ink != nil else {
+        for touch in touches { tap.move(to: touch.location(in: captureView)) }
+
+        switch activeTool {
+        case .ink:
+            draw(touches, of: touch, with: event, phase: phase)
+        case .eraser:
             var path = touches.map { pageLocation(of: $0) }
             if let eraserTail { path.insert(eraserTail, at: 0) }
             eraserTail = path.last
             delegate?.inkInput(didErase: path, phase: phase)
-            return
+        case .lasso, .laser, .pointer:
+            trace(touches, of: touch, phase: phase)
+        case .readOnly:
+            if phase == .ended, tap.isTap(at: touch.timestamp) {
+                delegate?.inkInput(didTapAt: transform.toPage(tap.start))
+            }
         }
-        ink?.append(touches.map { sample(from: $0) })
-        if phase != .ended {
-            let predictions = event?.predictedTouches(for: touch) ?? []
-            ink?.replacePredictions(predictions.map { point(from: $0) })
+    }
+
+    private func draw(_ touches: [UITouch], of touch: UITouch, with event: UIEvent?, phase: InputPhase) {
+        let last = touches.last ?? touch
+        if let lineStart {
+            let target = pageLocation(of: last)
+            let end = guide?.project(target) ?? StraightLine.end(from: lineStart.location, to: target)
+            ink?.replace(with: StraightLine.points(from: lineStart, to: end, at: last.timestamp))
+        } else if let heldShape {
+            ink?.replace(with: heldShape.points(draggedTo: pageLocation(of: last)))
+        } else {
+            for touch in touches {
+                hold?.add(touch.preciseLocation(in: captureView), at: touch.timestamp)
+            }
+            ink?.append(touches.map { sample(from: $0) })
+            if phase != .ended {
+                let predictions = event?.predictedTouches(for: touch) ?? []
+                ink?.replacePredictions(predictions.map { inkPoint(from: $0) })
+            }
         }
         publish()
+    }
+
+    private func trace(_ touches: [UITouch], of touch: UITouch, phase: InputPhase) {
+        let path = touches.map { pageLocation(of: $0) }
+        guard let held = unsentTrace else {
+            delegate?.inkInput(didTrace: path, phase: phase)
+            return
+        }
+        let all = held + path
+        if phase == .ended {
+            unsentTrace = nil
+            if tap.isTap(at: touch.timestamp), touch.type != .pencil || activeTool == .pointer {
+                delegate?.inkInput(didTapAt: transform.toPage(tap.start))
+            } else {
+                delegate?.inkInput(didTrace: all, phase: .began)
+                delegate?.inkInput(didTrace: [], phase: .ended)
+            }
+        } else if tap.hasMoved {
+            unsentTrace = nil
+            delegate?.inkInput(didTrace: all, phase: .began)
+        } else {
+            unsentTrace = all
+        }
+    }
+
+    // MARK: Draw and hold
+
+    /// A resting pencil may send no events, so its stillness has to be checked by the clock.
+    private func watchForHold() {
+        holdWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let wait = self?.checkHold() else { return }
+                try? await Task.sleep(for: .seconds(wait))
+            }
+        }
+    }
+
+    /// Returns when to look again, in seconds. Nil once there is nothing left to wait for.
+    private func checkHold() -> TimeInterval? {
+        guard let touch = activeTouch, let drawn = ink, let hold, let recognizer else { return nil }
+        let wait = hold.remaining(at: ProcessInfo.processInfo.systemUptime)
+        guard wait <= 0 else { return max(wait, 0.02) }
+
+        let original = drawn.stroke.points
+        guard let shape = recognizer.recognize(original) else {
+            self.hold?.ignoreCurrentRest()
+            return HoldDetector.duration
+        }
+        let points = recognizer.points(for: shape, like: original)
+        guard points.count > 1 else { return nil }
+        self.hold = nil
+        heldShape = HeldShape(kind: shape.kind, points: points, grip: pageLocation(of: touch),
+                              slop: HoldDetector.radius / transform.zoom)
+        ink?.replace(with: points)
+        publish()
+        feedback?.pathCompleted(at: touch.location(in: captureView))
+        return nil
     }
 
     private func publish() {
@@ -184,29 +331,47 @@ public final class InputCoordinator: NSObject {
     }
 
     private func releaseTouch() {
-        if isPencilDown { lastPencilLift = ProcessInfo.processInfo.systemUptime }
+        if isPencilDown {
+            lastPencilLift = ProcessInfo.processInfo.systemUptime
+            viewport?.pencilDidLift(cooldown: Self.palmCooldown)
+        }
         activeTouch = nil
+        ink = nil
+        guide = nil
+        lineStart = nil
+        hold = nil
+        heldShape = nil
+        holdWatch?.cancel()
+        holdWatch = nil
         eraserTail = nil
+        unsentTrace = nil
     }
 
     private func cancelStroke() {
         guard activeTouch != nil else { return }
+        let cancelled = ink
+        let traceWasSent = unsentTrace == nil
         releaseTouch()
-        if let cancelled = ink {
-            ink = nil
+        switch activeTool {
+        case .ink:
+            guard let cancelled else { return }
             mailbox.clear(cancelled.id)
             delegate?.inkInputDidCancel(cancelled.id)
-        } else {
+        case .eraser:
             delegate?.inkInput(didErase: [], phase: .cancelled)
+        case .lasso, .laser, .pointer:
+            if traceWasSent { delegate?.inkInput(didTrace: [], phase: .cancelled) }
+        case .readOnly:
+            break
         }
     }
 
-    private func finish(_ finished: StrokeAccumulator) {
+    private func finish(_ finished: StrokeAccumulator, guide: RulerGuide?) {
         var accumulator = finished
         let stroke = accumulator.finish()
         if !accumulator.isSettled {
             let id = stroke.id
-            settling[id] = Settling(accumulator: accumulator, delivered: stroke)
+            settling[id] = Settling(accumulator: accumulator, delivered: stroke, guide: guide)
             Task { [weak self] in
                 try? await Task.sleep(for: Self.correctionWindow)
                 self?.settle(id)
@@ -237,10 +402,16 @@ public final class InputCoordinator: NSObject {
                            rollAngle: Float(touch.rollAngle), timestamp: touch.timestamp)
     }
 
+    /// Kept on the ruler while one guides the stroke.
+    private func inkPoint(from touch: UITouch) -> StrokePoint {
+        let free = point(from: touch)
+        return guide?.project(free) ?? free
+    }
+
     private func sample(from touch: UITouch) -> StrokeAccumulator.Sample {
         let expected = touch.estimatedPropertiesExpectingUpdates
         return StrokeAccumulator.Sample(
-            point: point(from: touch),
+            point: inkPoint(from: touch),
             estimationIndex: expected.isEmpty ? nil : touch.estimationUpdateIndex?.intValue,
             awaitsLocation: expected.contains(.location))
     }
@@ -251,6 +422,14 @@ public final class InputCoordinator: NSObject {
     @objc private func redoTapped() { delegate?.inkInput(didRequest: .redo) }
     @objc private func performanceDisplayTapped() {
         delegate?.inkInput(didRequest: .togglePerformanceHUD)
+    }
+
+    @objc private func fingerTapped(_ recognizer: UITapGestureRecognizer) {
+        delegate?.inkInput(didTapAt: transform.toPage(recognizer.location(in: captureView)))
+    }
+
+    @objc private func fingerDoubleTapped(_ recognizer: UITapGestureRecognizer) {
+        viewport?.toggleZoom(at: recognizer.location(in: captureView))
     }
 
     @objc private func hoverChanged(_ recognizer: UIHoverGestureRecognizer) {
@@ -276,12 +455,15 @@ public final class InputCoordinator: NSObject {
 extension InputCoordinator: UIGestureRecognizerDelegate {
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldReceive touch: UITouch) -> Bool {
-        !isRejectingFingers
+        guard !isRejectingFingers else { return false }
+        // Touching a page in motion only stops it.
+        let isPlainTap = gestureRecognizer === singleTap || gestureRecognizer === doubleTap
+        return !(isPlainTap && viewport?.isMoving == true)
     }
 
     /// Checked again because the pencil may have landed after the fingers did.
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        !isRejectingFingers
+        !isRejectingFingers && viewport?.isGesturing != true
     }
 }
 

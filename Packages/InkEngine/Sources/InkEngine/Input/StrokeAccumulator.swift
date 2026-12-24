@@ -72,6 +72,15 @@ struct StrokeAccumulator: Sendable {
         return true
     }
 
+    /// Puts a finished shape in place of everything drawn so far. Corrections for the replaced
+    /// samples no longer find anything to correct.
+    mutating func replace(with points: [StrokePoint]) {
+        generation += 1
+        committed = points
+        pending.removeAll()
+        predicted.removeAll()
+    }
+
     /// Late corrections may still be applied with `resolve` afterwards.
     mutating func finish() -> Stroke {
         generation += 1
