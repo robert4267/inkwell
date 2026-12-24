@@ -4,6 +4,8 @@ import SwiftUI
 /// Docked magnifier for writing small.
 struct ZoomWindowPanel: View {
     let model: EditorModel
+    /// Height of the canvas it covers.
+    let available: CGFloat
     @State private var canvas: ZoomWindowView?
     @State private var hasFailed = false
     @State private var clearance: CGFloat = 0
@@ -20,7 +22,7 @@ struct ZoomWindowPanel: View {
     private var state: ZoomWindowState { model.zoomWindow }
 
     var body: some View {
-        ZoomWindowDock(height: state.panelHeight, clearance: clearance) {
+        ZoomWindowDock(height: state.panelHeight, clearance: clearance, available: available) {
             VStack(spacing: 0) {
                 ZoomWindowHeader(model: model, shownHeight: shownHeight)
                 Divider()
@@ -88,6 +90,8 @@ struct ZoomWindowDock: Layout {
 
     let height: CGFloat
     let clearance: CGFloat
+    /// Not taken from the proposal: SwiftUI proposes the resulting size again, which would shrink it twice.
+    let available: CGFloat
 
     static func height(wanted: CGFloat, clearance: CGFloat, available: CGFloat) -> CGFloat {
         let free = max(0, available - clearance)
@@ -98,7 +102,7 @@ struct ZoomWindowDock: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let space = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: height + clearance))
         return CGSize(width: space.width,
-                      height: Self.height(wanted: height, clearance: clearance, available: space.height))
+                      height: Self.height(wanted: height, clearance: clearance, available: available))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

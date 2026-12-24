@@ -6,7 +6,7 @@ struct EditorScreen: View {
     @Bindable var model: EditorModel
     let version: String
     @State private var zoomWindowHeight: CGFloat = 0
-    @State private var width: CGFloat = 0
+    @State private var size = CGSize.zero
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -15,7 +15,7 @@ struct EditorScreen: View {
             canvas
                 .padding(.leading, isPanelDocked ? FloatingLayout.panelWidth : 0)
                 .overlay { FloatingChrome(model: model) }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                 .ignoresSafeArea(edges: .bottom)
         }
         .background(.background)
@@ -28,7 +28,7 @@ struct EditorScreen: View {
     }
 
     private var isPanelDocked: Bool {
-        model.showsPagePanel && width >= FloatingLayout.dockingWidth
+        model.showsPagePanel && size.width >= FloatingLayout.dockingWidth
     }
 
     private var bottomInset: CGFloat {
@@ -44,7 +44,7 @@ struct EditorScreen: View {
             .clipped()
             .overlay(alignment: .bottom) {
                 if model.showsZoomWindow {
-                    ZoomWindowPanel(model: model)
+                    ZoomWindowPanel(model: model, available: size.height)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { zoomWindowHeight = $0 }
                 }
             }
