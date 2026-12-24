@@ -17,3 +17,10 @@
 - Every build uploads `previews`: sample pages drawn with the real pens, and a screenshot of the running app. Look at them before asking for an install.
 - A fresh runner can report no simulators for a while. The workflow boots one with retries before testing.
 - The layer keeps three drawables. With two, the iPad drew at about 30 fps. With three it reaches 60 (measured on the iPad). The performance display also shows when Low Power Mode is on.
+
+## Slices 2 and 3
+- Hierarchical label colours on a material can turn invisible through vibrancy. The editor uses `ChromeColor.ink` and `.quiet` instead.
+- Text views need `layoutManager.usesFontLeading = false` to wrap and sit like the text drawn on the page. Typing on ruled paper sets `TextStyle.lineHeight`.
+- A layout must not derive its size from the proposed height alone. SwiftUI proposes the result again, which shrank the zoom window twice. The available height is passed in.
+- Ink on a sticky note moves into the note when it collapses and back when it opens, so nothing is left on the page.
+- The test job fails on any compiler warning. Debug builds take a screenshot per `-demo` state. Look at each one, because several layout faults passed all tests.
