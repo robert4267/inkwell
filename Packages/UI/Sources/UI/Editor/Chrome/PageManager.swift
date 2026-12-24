@@ -65,12 +65,19 @@ final class PageManager {
 
     func startSelecting(with id: PageID? = nil) { ticks = PageTicks(id.map { Set([$0]) } ?? []) }
     func stopSelecting() { ticks = nil }
+    /// For a moment after selecting, a quick second tap on the action bar must not open the page behind it.
+    var justStopped: Bool { ContinuousClock.now - stopped < .milliseconds(400) }
+    @ObservationIgnored private var stopped = ContinuousClock.now - .seconds(1)
     func toggle(_ id: PageID) { ticks?.toggle(id) }
     func toggleAll(of shown: [PageID]) { ticks?.toggleAll(of: shown) }
     func keepTicks(_ shown: [PageID]) { ticks?.keep(shown) }
 
     /// Selecting ends once something was done with exactly the ticked pages.
-    private func finish(_ ids: Set<PageID>) { if ticks?.ids == ids { ticks = nil } }
+    private func finish(_ ids: Set<PageID>) {
+        guard ticks?.ids == ids else { return }
+        stopped = .now
+        ticks = nil
+    }
 
     // MARK: Notices
 
@@ -154,7 +161,11 @@ final class PageManager {
         // Damaged pages are not copied, so they must not go either.
         let copied = ids.subtracting(document.unreadable)
         guard !copies.isEmpty, !copied.isEmpty else { return Self.unreadable }
-        guard await library.append(copies, to: target) else {
+        // What the outline says about a page moves along with it.
+        let pairs = Array(zip(document.inOrder(copied), copies.map(\.id)))
+        let marks = moving ? Set(pairs.filter { document.bookmarks.contains($0.0) }.map(\.1)) : []
+        let titles = moving ? pairs.reduce(into: [PageID: String]()) { $0[$1.1] = document.outline[$1.0] } : [:]
+        guard await library.append(copies, to: target, bookmarks: marks, titles: titles) else {
             // Shown here, because the library's own alert is hidden behind this screen.
             let reason = library.problem ?? "The pages could not be saved."
             library.problem = nil

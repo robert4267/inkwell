@@ -86,14 +86,37 @@ class TapCase: XCTestCase {
         XCTFail("\(what). The app says: \(probe.exists ? probe.label : "no page is open")", file: file, line: line)
     }
 
+    /// The middle of the page area, for gestures with several fingers.
+    var middle: XCUIElement { app.descendants(matching: .any)["middle"].firstMatch }
+
+    /// The button with this label that has a place on screen. The buttons that only carry keyboard
+    /// shortcuts have the same labels and no size. Waits up to five seconds.
+    func shown(_ label: String) -> XCUIElement {
+        let end = Date().addingTimeInterval(5)
+        repeat {
+            let first = app.buttons[label].firstMatch
+            if first.waitForExistence(timeout: 1) {
+                if first.frame.width > 0 { return first }
+                let all = app.buttons.matching(identifier: label).allElementsBoundByIndex
+                if let match = all.first(where: { $0.frame.width > 0 }) { return match }
+            }
+        } while Date() < end
+        return app.buttons[label].firstMatch
+    }
+
     /// Finds a button by its label, waits for it, and taps it.
     func tap(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
-        let button = app.buttons[label].firstMatch
-        guard button.waitForExistence(timeout: 5) else {
+        let button = shown(label)
+        guard button.exists else {
             return XCTFail("there is no button \u{201C}\(label)\u{201D}", file: file, line: line)
         }
         XCTAssertTrue(button.isEnabled, "\u{201C}\(label)\u{201D} is off", file: file, line: line)
-        button.tap()
+        if button.isHittable {
+            button.tap()
+        } else {
+            // Menus in the toolbar do not always count as reachable. The place itself is.
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
     }
 
     /// Everything on screen that can be read or pressed, for finding labels. Shows in the log.

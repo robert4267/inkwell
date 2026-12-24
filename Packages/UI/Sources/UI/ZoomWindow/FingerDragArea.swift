@@ -17,6 +17,8 @@ enum FingerDrag: Equatable, Sendable {
 struct FingerDragArea: UIViewRepresentable {
     let surface: AnyClass
     var maximumFingers = 1
+    /// Whether a tap stops here, instead of reaching the canvas.
+    var takesTaps = false
     let contains: @MainActor (CGPoint) -> Bool
     let onDrag: @MainActor (FingerDrag) -> Void
 
@@ -27,6 +29,7 @@ struct FingerDragArea: UIViewRepresentable {
     func updateUIView(_ view: FingerDragAreaView, context: Context) {
         view.contains = contains
         view.recognizer.onDrag = onDrag
+        view.recognizer.takesTaps = takesTaps
     }
 }
 
@@ -82,6 +85,7 @@ final class FingerDragRecognizer: UIGestureRecognizer {
 
     weak var area: FingerDragAreaView?
     var onDrag: (@MainActor (FingerDrag) -> Void)?
+    var takesTaps = false
 
     private let maximumFingers: Int
     private var fingers: [(touch: UITouch, start: CGPoint)] = []
@@ -143,7 +147,7 @@ final class FingerDragRecognizer: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        lift(touches, as: isDragging ? .ended : .failed)
+        lift(touches, as: isDragging || takesTaps ? .ended : .failed)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {

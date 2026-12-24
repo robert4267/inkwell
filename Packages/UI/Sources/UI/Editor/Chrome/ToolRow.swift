@@ -55,7 +55,8 @@ struct ToolRow: View {
         .alert("Go to page", isPresented: $isGoingToPage) {
             TextField("1 to \(pageCount)", text: $pageNumber).keyboardType(.numberPad)
             Button("Cancel", role: .cancel) {}
-            Button("Go") { if let number = Int(pageNumber) { model.goToPage(number - 1) } }
+            // A number beyond the last page goes to the nearest one.
+            Button("Go") { if let number = Int(pageNumber) { model.goToPage(min(max(number, 1), pageCount) - 1) } }
         }
         .alert("Clear this page?", isPresented: $isClearing) {
             Button("Cancel", role: .cancel) {}
@@ -211,12 +212,15 @@ private struct PageItems: View {
                 Label(isMarked ? "Remove bookmark" : "Bookmark", chrome: isMarked ? .bookmarked : .bookmark)
             }
             Button { model.pasteNewest() } label: { Label("Paste", chrome: .paste) }
+                .disabled(model.tools.isReadOnly)
             Button { model.duplicatePage(model.page.id) } label: { Label("Duplicate page", chrome: .duplicate) }
             Button(action: changeTemplate) { Label("Change template", chrome: .template) }
+                .disabled(model.tools.isReadOnly)
             Button(action: goToPage) { Label("Go to page", chrome: .goToPage) }
             Button(role: .destructive, action: clear) { Label("Clear page", chrome: .eraser) }
+                .disabled(model.tools.isReadOnly)
             Button(role: .destructive, action: delete) { Label("Delete page", chrome: .trash) }
-                .disabled(model.document.pages.count < 2)
+                .disabled(model.document.pages.count < 2 || model.tools.isReadOnly)
         }
     }
 }

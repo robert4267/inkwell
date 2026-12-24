@@ -275,11 +275,10 @@ final class SelectionView: UIView {
             begin(pencil)
             return
         }
-        guard let touch = touches.first else { return }
-        guard let drag else {
-            begin(touch)
-            return
-        }
+        // Both fingers may land together.
+        var waiting = Array(touches)
+        if drag == nil, !waiting.isEmpty { begin(waiting.removeFirst()) }
+        guard let drag, let touch = waiting.first else { return }
         if drag.touch.type != .pencil, drag.handle == .body, pinch == nil, box?.handles.contains(.topLeft) == true {
             startPinch(drag.touch, touch)
         }
@@ -399,8 +398,10 @@ final class SelectionView: UIView {
               case .shape(let shape) = item.content, let ends = ItemEditor.ends(of: item) else { return }
         let old = handle == .start ? ends.start : ends.end
         let wanted = CGPoint(x: old.x + delta.dx, y: old.y + delta.dy)
-        let anchor = ItemEditor.nearestAnchor(to: wanted, in: page, within: Self.anchorReach / camera.zoom,
+        let other = handle == .start ? ends.end : ends.start
+        var anchor = ItemEditor.nearestAnchor(to: wanted, in: page, within: Self.anchorReach / camera.zoom,
                                               excluding: [id])
+        if anchor?.point == other { anchor = nil }
         catches(anchor.map { [$0.point] } ?? [], at: place)
         let point = anchor?.point ?? wanted
         // An identity transform makes the renderer leave the old line out.

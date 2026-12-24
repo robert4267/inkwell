@@ -156,7 +156,9 @@ private struct ZoomWindowHeader: View {
 
     private var zoomMenu: some View {
         Menu {
-            ForEach(ZoomWindowGeometry.zoomLevels, id: \.self) { level in
+            // Below this the window would show more than the width of the page.
+            let least = state.geometry.viewSize.width / max(state.geometry.page.size.width, 1)
+            ForEach(ZoomWindowGeometry.zoomLevels.filter { $0 >= least }, id: \.self) { level in
                 Button(Self.percent(level)) { state.setZoom(level) }
             }
             Divider()
@@ -220,12 +222,18 @@ private struct ZoomWindowMarks: View {
                 RulerDrawing(ruler: ruler, transform: state.shown, unit: unit)
             }
             FingerDragArea(surface: ZoomWindowView.self,
-                           contains: { state.autoAdvances && abs($0.x - state.zoneEdge) <= 22 }, onDrag: dragZone)
+                           contains: { isOnHandle($0) }, onDrag: dragZone)
         }
         .overlay(alignment: .top) {
             ZStack { endOfPage }.motion(Motion.quick, value: state.isAtEndOfPage)
         }
         .allowsHitTesting(false)
+    }
+
+    /// A finger that writes needs the whole height, so then only the handle itself can be dragged.
+    private func isOnHandle(_ point: CGPoint) -> Bool {
+        state.autoAdvances && abs(point.x - state.zoneEdge) <= 22
+            && (!model.tools.fingerDraws || abs(point.y - state.geometry.viewSize.height / 2) <= 30)
     }
 
     private var zone: some View {

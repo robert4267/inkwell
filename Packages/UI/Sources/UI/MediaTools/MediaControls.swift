@@ -93,13 +93,15 @@ struct MediaColorRow: View {
     let colors: [InkColor]
     let current: InkColor?
     var isInk = false
+    var name = "Colour"
     let choose: (InkColor) -> Void
 
     var body: some View {
         ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
             Button { choose(color) } label: { MediaColorDot(color: color, isOn: color == current, isInk: isInk) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Colour \(index + 1)")
+                .accessibilityLabel("\(name) \(index + 1)")
+                .accessibilityValue(color.chromeName)
                 .accessibilityAddTraits(color == current ? .isSelected : [])
         }
     }
@@ -122,6 +124,7 @@ struct MediaColorButton: View {
         }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
+            .accessibilityValue(color?.chromeName ?? "None")
             .popover(isPresented: $isOpen) {
                 MediaPalette(title: label, color: color, allowsNone: allowsNone, isInk: isInk, choose: choose)
                     .presentationCompactAdaptation(.popover)

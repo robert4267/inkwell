@@ -44,6 +44,10 @@ struct TabRow: View {
                 .onChange(of: model.document.id) { _, id in
                     Motion.perform(Motion.standard) { scroll.scrollTo(id) }
                 }
+                // Turning the iPad must not leave the open notebook out of sight.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
+                    Task { scroll.scrollTo(model.document.id) }
+                }
             }
             Button { model.goHome?() } label: { BarIcon(icon: .plus) }
                 .buttonStyle(ChromeButtonStyle())

@@ -52,6 +52,8 @@ struct AddPagePopover: View {
     let showTemplates: (Int) -> Void
     private let settings = ChromeSettings.shared
     @State private var place = Place.after
+    /// A second quick tap must not add a second page.
+    @State private var isDone = false
     @Environment(\.dismiss) private var dismiss
 
     init(model: EditorModel, showTemplates: @escaping (Int) -> Void) {
@@ -93,6 +95,8 @@ struct AddPagePopover: View {
 
     private func tile(_ setup: PageSetup, title: String) -> some View {
         Button {
+            guard !isDone else { return }
+            isDone = true
             model.addPage(at: index, paper: setup.paper, size: setup.size)
             dismiss()
         } label: {
@@ -128,6 +132,8 @@ struct TemplateChoice: Equatable {
     var background: InkColor?
     var lineColor: InkColor?
     var asset: PageAsset?
+    /// An imported paper brings its own colour, which decides whether ink on it is dark or light.
+    var assetIsDark = false
     var format = Format.current
     var isLandscape = false
     /// Millimetres, for a custom size.
@@ -141,13 +147,17 @@ struct TemplateChoice: Equatable {
         background = paper.template.background
         lineColor = paper.template.lineColor
         asset = paper.template.asset
+        assetIsDark = asset != nil && paper.isDark
         isLandscape = size.width > size.height
         currentSize = size
     }
 
     func paper(_ kind: PaperTemplate.Kind) -> Paper {
-        Paper(color: color, template: PaperTemplate(kind: kind, background: background, lineColor: lineColor,
-                                                    asset: kind == .imported ? asset : nil))
+        guard kind == .imported else {
+            return Paper(color: color, template: PaperTemplate(kind: kind, background: background, lineColor: lineColor))
+        }
+        return Paper(color: assetIsDark ? .dark : .white,
+                     template: PaperTemplate(kind: kind, lineColor: lineColor, asset: asset))
     }
 
     var paper: Paper { paper(kind) }
@@ -166,12 +176,14 @@ struct TemplateChoice: Equatable {
     }
 
     /// Uses an imported file as the paper. `natural` is its size in points or pixels.
-    mutating func use(_ new: PageAsset, natural: CGSize, fitsPage: Bool) {
+    mutating func use(_ new: PageAsset, natural: CGSize, isDark: Bool, fitsPage: Bool) {
         asset = new
+        assetIsDark = isDark
         kind = .imported
         guard fitsPage, natural.width > 0, natural.height > 0 else { return }
         // Pictures have no size on paper, so they become as long as A4.
-        let scale = new.kind == .image ? PageSize.a4.portrait.height / max(natural.width, natural.height) : 1
+        let longest = max(natural.width, natural.height)
+        let scale = new.kind == .image ? PageSize.a4.portrait.height / longest : min(1, 3000 / longest)
         format = .custom
         isLandscape = natural.width > natural.height
         width = Double(natural.width * scale) / PenWidth.pointsPerMillimetre
@@ -193,6 +205,7 @@ struct TemplateSheet: View {
     @State private var importFailed = false
     /// Nil shows every group.
     @State private var group: TemplateGallery.Group?
+    @State private var isDone = false
     @Environment(\.dismiss) private var dismiss
 
     init(model: EditorModel, purpose: Purpose) {
@@ -320,20 +333,25 @@ struct TemplateSheet: View {
     }
 
     private func load(_ url: URL) async {
-        guard let (asset, size) = await TemplateFile.read(url) else {
+        guard let (asset, size, isDark) = await TemplateFile.read(url) else {
             importFailed = true
             return
         }
-        choice.use(asset, natural: size, fitsPage: isNew)
+        choice.use(asset, natural: size, isDark: isDark, fitsPage: isNew)
     }
 
     private func finish() {
+        guard !isDone else { return }
+        isDone = true
         switch purpose {
         case .newPage(let index):
             ChromeSettings.shared.remember(PageSetup(paper: choice.paper, size: choice.size))
             model.addPage(at: index, paper: choice.paper, size: choice.size)
         case .change:
-            model.setPaper(choice.paper)
+            // The same paper stays the way the page was turned.
+            let new = choice.paper, old = model.page.paper
+            model.setPaper(Paper(color: new.color, template: new.template,
+                                 quarterTurns: new.template.kind == old.template.kind ? old.quarterTurns : 0))
         }
         dismiss()
     }
@@ -341,14 +359,14 @@ struct TemplateSheet: View {
 
 enum TemplateFile {
     /// Nil when the file is neither a readable PDF nor a picture. Runs off the main thread.
-    static func read(_ url: URL) async -> (PageAsset, CGSize)? {
+    static func read(_ url: URL) async -> (PageAsset, CGSize, isDark: Bool)? {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else { return nil }
         let isPDF = data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil
         let asset = PageAsset(kind: isPDF ? .pdf : .image, data: data)
         guard let size = BackdropRenderer.naturalSize(of: asset) else { return nil }
-        return (asset, size)
+        return (asset, size, BackdropRenderer.isDark(asset))
     }
 }
 
@@ -369,11 +387,12 @@ private struct TemplateSizeOptions: View {
             }
             if choice.format == .custom {
                 HStack(spacing: 8) {
-                    SizeField(title: "Width", millimetres: $choice.width)
+                    SizeField(title: "Width", millimetres: $choice.width, edited: turnToFit)
                     Text("×")
-                    SizeField(title: "Height", millimetres: $choice.height)
+                    SizeField(title: "Height", millimetres: $choice.height, edited: turnToFit)
                     Text("mm")
                 }
+                Text("Each side can be 36 to 1058 mm long.").font(.footnote).foregroundStyle(ChromeColor.quiet)
             }
             Picker("Orientation", selection: $choice.isLandscape) {
                 Text("Portrait").tag(false)
@@ -383,20 +402,30 @@ private struct TemplateSizeOptions: View {
         }
         .frame(maxWidth: 420)
     }
+
+    /// What was typed as the width stays the width.
+    private func turnToFit() { choice.isLandscape = choice.width > choice.height }
 }
 
 /// Takes over every valid number while it is typed, because the number pad has no return key.
 private struct SizeField: View {
     let title: String
     @Binding var millimetres: Double
+    let edited: () -> Void
     @State private var text: String
 
-    init(title: String, millimetres: Binding<Double>) {
+    init(title: String, millimetres: Binding<Double>, edited: @escaping () -> Void) {
         self.title = title
+        self.edited = edited
         _millimetres = millimetres
-        _text = State(initialValue: millimetres.wrappedValue.formatted(
-            .number.precision(.fractionLength(0...1)).grouping(.never)))
+        _text = State(initialValue: Self.text(for: millimetres.wrappedValue))
     }
+
+    private static func text(for value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...1)).grouping(.never))
+    }
+
+    private var typed: Double? { try? Double(text, format: .number) }
 
     var body: some View {
         TextField(title, text: $text)
@@ -404,8 +433,13 @@ private struct SizeField: View {
             .keyboardType(.decimalPad)
             .accessibilityLabel(title)
             .onChange(of: text) { _, new in
-                if let value = try? Double(new, format: .number), value > 0 { millimetres = value }
+                guard let value = try? Double(new, format: .number), value > 0,
+                      Self.text(for: value) != Self.text(for: millimetres) else { return }
+                millimetres = value
+                edited()
             }
+            // An imported file brings its own size.
+            .onChange(of: millimetres) { _, new in if typed != new { text = Self.text(for: new) } }
     }
 }
 
@@ -438,9 +472,13 @@ private struct TemplateColorOptions: View {
                         ColorSwatch(color: color.color, isOn: choice.background == nil && choice.color == color)
                     }
                     .accessibilityLabel(name(color))
+                    .accessibilityAddTraits(choice.background == nil && choice.color == color ? .isSelected : [])
                 }
-                custom("Own paper colour", $paper, isOn: choice.background != nil)
-                    .onChange(of: paper) { _, new in choice.background = InkColor(chrome: new) }
+                // Set directly, so that choosing the same colour again counts too.
+                custom("Own paper colour", Binding(get: { paper }, set: {
+                    paper = $0
+                    choice.background = InkColor(chrome: $0)
+                }), isOn: choice.background != nil)
             }
             Text("Line colour").font(.headline)
             HStack(spacing: 4) {
@@ -451,14 +489,18 @@ private struct TemplateColorOptions: View {
                         .padding(.trailing, 8)
                         .contentShape(.rect)
                 }
+                .accessibilityAddTraits(choice.lineColor == nil ? .isSelected : [])
                 ForEach(TemplateColorOptions.lines, id: \.self) { color in
                     Button { choice.lineColor = color } label: {
                         ColorSwatch(color: color, isOn: choice.lineColor == color)
                     }
                     .accessibilityLabel(color.chromeName)
+                    .accessibilityAddTraits(choice.lineColor == color ? .isSelected : [])
                 }
-                custom("Own line colour", $line, isOn: isOwnLine)
-                    .onChange(of: line) { _, new in choice.lineColor = InkColor(chrome: new) }
+                custom("Own line colour", Binding(get: { line }, set: {
+                    line = $0
+                    choice.lineColor = InkColor(chrome: $0)
+                }), isOn: isOwnLine)
             }
         }
         .buttonStyle(.plain)

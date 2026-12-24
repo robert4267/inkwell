@@ -17,8 +17,9 @@ final class AppWindow {
     private(set) var editor: EditorModel?
     private(set) var showsLibrary = true
     private(set) var memory = Memory()
-    /// Why the editor cannot start.
-    private(set) var failure: String?
+    /// Just after leaving a notebook. A second tap on the button that led here must not hit what lies there now.
+    private(set) var isArriving = false
+    @ObservationIgnored private var arrival: ContinuousClock.Instant?
 
     init(library: LibraryModel) { self.library = library }
 
@@ -31,7 +32,7 @@ final class AppWindow {
     private func show(_ document: EditorDocument) {
         let id = document.id
         if editor?.workspace.documents.contains(where: { $0 === document }) != true {
-            library.claim(document) { [weak self] in self?.closeTab(id) }
+            library.claim(document, for: self) { [weak self] in self?.closeTab(id) }
         }
         if let editor {
             editor.open(document)
@@ -44,7 +45,7 @@ final class AppWindow {
                 editor = new
             } catch {
                 library.release(id)
-                failure = error.localizedDescription
+                library.problem = "The notebook could not be opened. \(error.localizedDescription)"
                 return
             }
         }
@@ -54,13 +55,22 @@ final class AppWindow {
 
     func goHome() {
         editor?.finishEditing()
+        library.noteLastChanges()
         Motion.perform(Motion.standard) { showsLibrary = true }
         remember()
+        isArriving = true
+        arrival = .now
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            isArriving = false
+        }
         Task { await library.flush() }
     }
 
     /// Back to the notebook that was on screen.
     func returnToEditor() {
+        // The way back lies where "+" was, so a late second tap would undo the first.
+        if let arrival, arrival.duration(to: .now) < .milliseconds(800) { return }
         guard editor != nil else { return }
         Motion.perform(Motion.standard) { showsLibrary = false }
         remember()
@@ -72,6 +82,7 @@ final class AppWindow {
     }
 
     private func closeEditor() {
+        library.noteLastChanges()
         editor?.workspace.documents.forEach { library.release($0.id) }
         Motion.perform(Motion.standard) {
             showsLibrary = true
@@ -97,7 +108,9 @@ final class AppWindow {
     func restore(_ saved: Memory) async {
         guard editor == nil else { return }
         let known = saved.tabs.filter { id in library.reachable.contains { $0.id == id && !$0.isLocked } }
-        for id in known where id != saved.active { if let document = await library.document(for: id) { show(document) } }
+            .filter { !library.isOpen($0, elsewhereThan: self) }
+        // In their order, then the one that was in front once more.
+        for id in known { if let document = await library.document(for: id) { show(document) } }
         if let id = saved.active, known.contains(id), let document = await library.document(for: id) { show(document) }
         if saved.showsLibrary { goHome() }
     }

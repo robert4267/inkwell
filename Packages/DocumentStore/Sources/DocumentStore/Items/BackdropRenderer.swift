@@ -62,6 +62,9 @@ public struct BackdropRenderer: BackdropDrawing {
     /// Upright size of an image in pixels, or of a PDF's first page in points. Nil if unreadable.
     public static func naturalSize(of asset: PageAsset) -> CGSize? { AssetDrawing.naturalSize(of: asset) }
 
+    /// Whether most of a PDF page or picture is dark. Slow enough to stay off the main thread.
+    public static func isDark(_ asset: PageAsset) -> Bool { GoodNotesAssets.isDark(asset) }
+
     /// The small marker a collapsed sticky note is drawn as, in the same unrotated space as `frame`.
     public static func markerFrame(ofNoteIn frame: CGRect) -> CGRect { ItemDrawing.markerFrame(in: frame) }
 

@@ -53,7 +53,9 @@ struct PenSettings: View {
     @ViewBuilder
     private var strokeSwitches: some View {
         // Turning the pencil only shows with a flat tip.
-        if hasNib || tool == .highlighter { toggle("React to pen rotation", $model.penReactsToRoll) }
+        if hasNib || tool == .highlighter {
+            toggle("React to pen rotation", $model.penReactsToRoll).disabled(hasNib && model.penFlatness == 0)
+        }
         if !PenWidth.isBroad(tool) { toggle("Thickness follows speed", $model.penAdjustsWidthBySpeed) }
         if tool == .highlighter { toggle("Always draw straight", $model.keepsHighlighterStraight) }
         if tool == .tape {

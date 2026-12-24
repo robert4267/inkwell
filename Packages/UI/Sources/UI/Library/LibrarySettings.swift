@@ -14,6 +14,7 @@ struct LibrarySettings: View {
     let state: LibraryState
     let version: String
     let width: CGFloat
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ScrollView {
@@ -23,6 +24,7 @@ struct LibrarySettings: View {
                     SettingRow(title: "Import a GoodNotes file",
                                detail: "Brings in what can be read. You see a list of anything that could not.") {
                         button("Choose file") { state.pickFile(for: .goodNotes) }
+                            .accessibilityLabel("Choose a GoodNotes file")
                     }
                 }
                 section("Notebook lock") { note(lockText) }
@@ -37,8 +39,10 @@ struct LibrarySettings: View {
             .padding(.top, 8)
             .padding(.bottom, 120)
         }
-        .modifier(BackupSaver(state: state))
         .task { await state.refreshBackup() }
+        .onChange(of: phase) { _, new in
+            if new == .active { Task { await state.refreshBackup() } }
+        }
     }
 
     private var lockText: String {
@@ -59,6 +63,7 @@ struct LibrarySettings: View {
         SettingRow(title: "Restore from a backup",
                    detail: "Adds the notebooks from a backup file. Nothing you have is replaced.") {
             button("Choose file") { state.pickFile(for: .backup) }
+                .accessibilityLabel("Choose a backup file")
         }
         SettingRow(title: "Daily backup", detail: dailyText) {
             Toggle("Daily backup", isOn: Binding(
@@ -92,6 +97,7 @@ struct LibrarySettings: View {
         guard let folder = state.backup?.outsideFolder else {
             return "Choose a folder in the Files app that stays when Inkwell is deleted."
         }
+        if state.backup?.isOn == false { return "Turn on the daily backup to keep copies in \u{201C}\(folder)\u{201D}." }
         return "Each daily backup is also copied to \u{201C}\(folder)\u{201D}."
     }
 
@@ -147,7 +153,7 @@ private struct SettingRow<Control: View>: View {
 }
 
 /// Asks where a finished backup should go.
-private struct BackupSaver: ViewModifier {
+struct BackupSaver: ViewModifier {
     @Bindable var state: LibraryState
 
     func body(content: Content) -> some View {

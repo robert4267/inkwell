@@ -155,7 +155,7 @@ final class EditorDocument: Identifiable {
         let now = Date()
         deleted += gone.map { .init(page: $1, index: $0, date: now) }
         pages.removeAll { ids.contains($0.id) }
-        bookmarks.subtract(ids)
+        // Bookmarks and titles stay, in case the page is recovered.
         for id in ids { history[id] = nil }
         saveOutline()
         didChange?()
@@ -180,6 +180,7 @@ final class EditorDocument: Identifiable {
         deleted.removeAll { ids.contains($0.id) }
         for id in gone {
             outline[id] = nil
+            bookmarks.remove(id)
             contents[id] = nil
             recent.removeAll { $0 == id }
         }
@@ -204,6 +205,7 @@ final class EditorDocument: Identifiable {
 
     /// Nil or an empty title removes the page from the outline.
     func setOutline(_ title: String?, for id: PageID) {
+        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         outline[id] = title?.isEmpty == false ? title : nil
         saveOutline()
         didChange?()

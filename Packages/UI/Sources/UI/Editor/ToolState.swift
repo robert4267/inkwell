@@ -131,17 +131,20 @@ struct ToolState: Equatable, Sendable {
         case .setPenColor(let color): changePen(pen) { $0.style = $0.style.with(color: color) }
         case .addPenColor(let color):
             changePen(pen) {
-                if !$0.colors.contains(color) {
+                // Two that look the same count as one.
+                let known = $0.colors.first { $0.hex == color.hex }
+                if known == nil {
                     if $0.colors.count >= ToolState.maxQuickColors { $0.colors.removeLast() }
                     $0.colors.append(color)
                 }
-                $0.style = $0.style.with(color: color)
+                $0.style = $0.style.with(color: known ?? color)
             }
         case .replacePenColor(let slot, let color):
             changePen(pen) {
                 guard $0.colors.indices.contains(slot) else { return }
-                if !$0.colors.contains(color) { $0.colors[slot] = color }
-                $0.style = $0.style.with(color: color)
+                let known = $0.colors.first { $0.hex == color.hex }
+                if known == nil { $0.colors[slot] = color }
+                $0.style = $0.style.with(color: known ?? color)
             }
         case .removePenColor(let color):
             changePen(pen) {

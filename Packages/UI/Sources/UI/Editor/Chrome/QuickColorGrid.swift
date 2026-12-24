@@ -113,7 +113,7 @@ struct QuickColorGrid: View {
 
     private func swatch(_ color: InkColor, at index: Int, canRemove: Bool) -> some View {
         let isOn = model.tools.penStyle.color == color
-        return Button { choose(color, at: index) } label: { ColorSwatch(color: color, isOn: isOn) }
+        return Button { choose(color, at: index) } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn) }
             .accessibilityLabel(color.chromeName)
             .accessibilityAddTraits(isOn ? .isSelected : [])
             .overlay(alignment: .topTrailing) {

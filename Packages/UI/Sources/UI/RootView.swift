@@ -32,7 +32,9 @@ public struct RootView: View {
             if !isReady {
                 ChromeColor.tabs.ignoresSafeArea()
             } else if window.showsLibrary {
-                LibraryScreen(window: window, version: version).transition(.opacity)
+                LibraryScreen(window: window, version: version)
+                    .allowsHitTesting(!window.isArriving)
+                    .transition(.opacity)
             }
         }
         .modifier(LibraryProblems(library: window.library))
@@ -44,6 +46,12 @@ public struct RootView: View {
             if await EditorDemo.start(window) { return }
             #endif
             if let saved = try? JSONDecoder().decode(AppWindow.Memory.self, from: memory) { await window.restore(saved) }
+        }
+        .task(id: phase) {
+            // A big library may need longer than iPadOS gives after leaving, so the day's backup also runs in use.
+            guard phase == .active, window.library.store is NotebookStore else { return }
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled { try? await LibraryBackup.shared.backUpIfDue(now: Date()) }
         }
         .onChange(of: window.memory) { _, new in memory = (try? JSONEncoder().encode(new)) ?? Data() }
         .onChange(of: phase) { _, new in
@@ -68,7 +76,9 @@ private struct LibraryProblems: ViewModifier {
 @MainActor
 private enum SaveOnLeave {
     static func run(_ window: AppWindow) {
-        window.editor?.finishEditing()
+        // Typing goes on when the user comes back.
+        window.editor?.keepDraftNow()
+        window.library.noteLastChanges()
         let extraTime = ExtraTime()
         extraTime.work = Task {
             await window.library.flush()
@@ -117,5 +127,6 @@ extension NotebookStore {
 }
 
 extension LibraryBackup {
-    static let shared = LibraryBackup(store: .shared, backups: defaultFolder, defaults: .standard)
+    static let shared = LibraryBackup(store: .shared, backups: defaultFolder, defaults: .standard,
+                                      stickers: StickerLibrary.defaultFile)
 }

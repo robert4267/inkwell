@@ -267,6 +267,7 @@ struct PagePlacePicker: View {
                     Section("This notebook") {
                         row(.afterCurrent, title: "After the current page",
                             detail: "Page \(model.document.currentIndex + 1)")
+                            .disabled(isOnlyCurrentPage)
                         row(.end, title: "At the end")
                     }
                 }
@@ -290,6 +291,12 @@ struct PagePlacePicker: View {
         } message: {
             Text(failure ?? "")
         }
+    }
+
+    /// It cannot move behind itself.
+    private var isOnlyCurrentPage: Bool {
+        guard transfer.isMove, let current = model.document.currentPageID else { return false }
+        return transfer.pages == [current]
     }
 
     private func others(in library: LibraryModel) -> some View {

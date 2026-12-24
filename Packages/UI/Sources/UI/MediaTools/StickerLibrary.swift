@@ -69,6 +69,10 @@ final class StickerLibrary {
            let saved = try? JSONDecoder().decode([StickerCollection].self, from: data) {
             collections = saved
         } else {
+            // A file that cannot be read is put aside, so that the next change does not replace it.
+            if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
+                try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("damaged-\(UUID().uuidString)"))
+            }
             collections = StarterStickers.collections
         }
     }
@@ -87,7 +91,28 @@ final class StickerLibrary {
         return new.id
     }
 
-    func rename(_ id: UUID, to name: String) { change(id) { $0.name = Self.tidy(name) } }
+    /// An empty name changes nothing.
+    func rename(_ id: UUID, to name: String) {
+        guard !name.allSatisfy(\.isWhitespace) else { return }
+        change(id) { $0.name = Self.tidy(name) }
+    }
+
+    /// Adds what a backup holds. Nothing is replaced.
+    func merge(_ data: Data) {
+        guard let saved = try? JSONDecoder().decode([StickerCollection].self, from: data) else { return }
+        let old = collections, starters = StarterStickers.collections
+        for new in saved {
+            if let i = collections.firstIndex(where: { $0.id == new.id }) {
+                let known = Set(collections[i].stickers.map(\.id))
+                collections[i].stickers += new.stickers.filter { !known.contains($0.id) }
+            } else if !starters.contains(where: { $0.name == new.name && $0.stickers.count == new.stickers.count })
+                        || !collections.contains(where: { $0.name == new.name }) {
+                // The set to begin with has other IDs on each iPad and is needed only once.
+                collections.append(new)
+            }
+        }
+        if collections != old { save() }
+    }
 
     func removeCollection(_ id: UUID) {
         collections.removeAll { $0.id == id }

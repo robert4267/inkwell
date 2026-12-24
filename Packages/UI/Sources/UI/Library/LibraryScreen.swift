@@ -88,6 +88,7 @@ struct LibraryScreen: View {
                                width: geometry.size.width - (showsSidebar ? LibraryLayout.sidebar : 0))
             }
             .motion(Motion.panel, value: showsSidebar)
+            .onChange(of: isWide) { state.isSidebarOpen = false }
             .overlay { LibrarySidebarOverlay(state: state, isShown: !isWide && state.isSidebarOpen) }
         }
         // The status bar text is always light, so what lies behind it stays dark.
@@ -96,6 +97,8 @@ struct LibraryScreen: View {
         .modifier(LibrarySheets(state: state))
         .modifier(LibraryQuestions(state: state))
         .modifier(LibraryPickers(state: state))
+        // Here, because the user may leave the settings while the backup is made.
+        .modifier(BackupSaver(state: state))
         .onDisappear { state.toast = nil }
     }
 }
@@ -114,6 +117,7 @@ struct LibrarySidebar: View {
             .padding(.vertical, 14)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .frame(width: LibraryLayout.sidebar)
         .background(ChromeColor.tabs, ignoresSafeAreaEdges: [.leading, .vertical])
     }
@@ -245,7 +249,7 @@ struct LibraryBottom: View {
                 .modifier(PillBackground())
                 .transition(.crossfade)
             } else if let toast = state.toast {
-                ToastView(toast: toast) { state.toast = nil }
+                ToastView(toast: toast, isCovered: state.sheet != nil) { state.toast = nil }
                     .id(toast.id)
                     .transition(.crossfade)
             }
@@ -263,6 +267,8 @@ struct LibraryBottom: View {
 
 private struct ToastView: View {
     let toast: LibraryToast
+    /// Behind a sheet nobody can read it, so its time does not run.
+    let isCovered: Bool
     let close: () -> Void
 
     var body: some View {
@@ -286,7 +292,8 @@ private struct ToastView: View {
         .padding(.leading, 16)
         .padding(.trailing, toast.action == nil ? 16 : 6)
         .background(ChromeColor.darkIcon, in: .rect(cornerRadius: 12))
-        .task {
+        .task(id: isCovered) {
+            guard !isCovered else { return }
             // Finding the button takes longer with VoiceOver.
             try? await Task.sleep(for: .seconds(MessageTime.isLong ? 20 : 5))
             if !Task.isCancelled { close() }
@@ -298,9 +305,14 @@ struct SelectionBar: View {
     let state: LibraryState
     let selection: LibraryPicks
 
+    private var allAreFavorites: Bool {
+        !selection.notebooks.isEmpty
+            && selection.notebooks.allSatisfy { state.library.notebook($0)?.isFavorite ?? true }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            button("Favourite", .favorite, isOn: !selection.notebooks.isEmpty) {
+            button(allAreFavorites ? "Unfavourite" : "Favourite", .favorite, isOn: !selection.notebooks.isEmpty) {
                 state.toggleFavorite(selection.notebooks)
             }
             button("Move", .documents, isOn: !selection.isEmpty) { state.sheet = .move(selection) }
@@ -376,6 +388,10 @@ private struct LibraryQuestions: ViewModifier {
                 TextField("Name", text: $state.newName)
                 Button("Cancel", role: .cancel) {}
                 Button("Save") { state.rename(entry) }
+            }
+            // Typing replaces the old name.
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                if state.renamed != nil { (note.object as? UITextField)?.selectAll(nil) }
             }
     }
 

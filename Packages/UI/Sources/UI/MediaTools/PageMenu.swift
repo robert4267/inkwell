@@ -35,7 +35,7 @@ private struct PageMenu: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .shadow(color: .black.opacity(0.2), radius: 7, y: 2)
         // These only ask what kind of thing was copied, which needs no permission.
-        .onAppear { canPaste = model.canPaste || UIPasteboard.general.hasImages || UIPasteboard.general.hasStrings }
+        .onAppear { canPaste = model.canPaste || UIPasteboard.general.holdsMedia }
         .onChange(of: model.camera.transform) { close() }
         .onChange(of: model.page) { close() }
         .onChange(of: model.tools.kind) { close() }

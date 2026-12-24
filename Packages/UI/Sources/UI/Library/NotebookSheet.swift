@@ -10,6 +10,8 @@ struct NotebookSheet: View {
     @State private var cover = CoverDesign()
     @State private var paper: TemplateChoice
     @Environment(\.dismiss) private var dismiss
+    /// A second quick tap must not make a second notebook.
+    @State private var isDone = false
 
     init(state: LibraryState) {
         self.state = state
@@ -73,7 +75,7 @@ struct NotebookSheet: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
-            NameField(name: $name, prompt: "Untitled notebook", submit: create)
+            NameField(name: $name, prompt: "Untitled notebook")
             HStack {
                 Text("Size")
                 Spacer()
@@ -93,6 +95,8 @@ struct NotebookSheet: View {
     }
 
     private func create() {
+        guard !isDone else { return }
+        isDone = true
         state.createNotebook(title: name, cover: hasCover ? cover : nil,
                              page: PageDocument(size: paper.size, paper: paper.paper))
         dismiss()

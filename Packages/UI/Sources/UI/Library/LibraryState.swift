@@ -58,7 +58,7 @@ final class LibraryState {
     let library: LibraryModel
     @ObservationIgnored private weak var window: AppWindow?
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var isOpening = false
+    @ObservationIgnored private(set) var isOpening = false
 
     private(set) var tab = Tab.documents
     private var folder: FolderID?
@@ -121,7 +121,9 @@ final class LibraryState {
             sort.entries(of: LibraryContents(folders: library.folders(in: place), notebooks: library.notebooks(in: place)))
         case .search: sort.entries(of: library.search(query))
         case .favorites: sort.entries(of: LibraryContents(notebooks: library.favorites))
-        case .trash: sort.entries(of: library.trash)
+        case .trash:
+            // What was just thrown away comes first.
+            sort.entries(of: library.trash).sorted { ($0.trashed ?? .distantPast) > ($1.trashed ?? .distantPast) }
         case .settings: []
         }
     }
@@ -138,14 +140,20 @@ final class LibraryState {
         self.folder = folder
     }
 
+    @ObservationIgnored private var arrived = ContinuousClock.now - .seconds(1)
+
     /// Opens it, or ticks it in select mode.
     func choose(_ entry: LibraryEntry) {
         if selection != nil {
             selection?.toggle(entry.id)
             return
         }
+        // The second of two quick taps would open whatever lies there now.
+        guard ContinuousClock.now - arrived > .milliseconds(350) else { return }
         switch entry {
-        case .folder(let folder): Motion.perform(Motion.quick) { show(folder.id) }
+        case .folder(let folder):
+            arrived = .now
+            Motion.perform(Motion.quick) { show(folder.id) }
         case .notebook(let notebook): open(notebook.id)
         }
     }
@@ -173,6 +181,7 @@ final class LibraryState {
     // MARK: New
 
     func createNotebook(title: String, cover: CoverDesign?, page: PageDocument) {
+        guard !isOpening else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         // Ready to write in, as in GoodNotes.
         open(library.createNotebook(title: name.isEmpty ? "Untitled notebook" : name, cover: cover,
@@ -180,6 +189,7 @@ final class LibraryState {
     }
 
     func createQuickNote() {
+        guard !isOpening else { return }
         open(library.createNotebook(title: LibraryWords.quickNote(), cover: nil, in: placeForNew,
                                     pages: [EditorDocument.firstPage]))
     }
@@ -192,7 +202,8 @@ final class LibraryState {
 
     func add(_ set: FolderSet) {
         let place = placeForNew, library = library
-        let new = set.folders.map { library.createFolder(name: $0.name, look: $0.look, in: place) }
+        // The newest folder comes first, so the set is made from its end.
+        let new = set.folders.reversed().map { library.createFolder(name: $0.name, look: $0.look, in: place) }
         say("\(new.count) folders added", undo {
             let empty = new.filter { library.folders(in: $0).isEmpty && library.notebooks(in: $0).isEmpty }
             library.deleteForever(folders: Set(empty), notebooks: [])
@@ -318,6 +329,8 @@ final class LibraryState {
     func lock(_ id: NotebookID) {
         defaults.set(true, forKey: Key.lockExplained)
         library.change(id) { $0.isLocked = true }
+        // It asks again when it is opened next time.
+        library.closeTab(id)
         say("Locked. The cover stays visible, the pages do not.")
     }
 
@@ -415,7 +428,9 @@ final class LibraryState {
     func useOutsideFolder(_ url: URL?) async {
         do {
             try await LibraryBackup.shared.setOutsideFolder(url)
-            say(url == nil ? "No more copies in the other folder" : "The next daily backup also goes to this folder")
+            say(url == nil ? "No more copies in the other folder"
+                : backup?.isOn == false ? "Turn on the daily backup to keep copies there"
+                : "The next daily backup also goes to this folder")
         } catch {
             library.problem = "This folder cannot be used. \(error.localizedDescription)"
         }
@@ -429,14 +444,17 @@ final class LibraryState {
         await library.flush()
         do {
             let report = try await LibraryBackup.shared.restore(from: url)
+            if let stickers = report.stickers { StickerLibrary.shared.merge(stickers) }
             await library.load()
             let notebooks = LibraryWords.count(report.notebooks, "notebook", "notebooks")
             let folders = LibraryWords.count(report.folders, "folder", "folders")
-            say(report.notebooks + report.folders == 0 ? "Everything in this backup is here already"
+            say(report.notebooks + report.folders == 0 ? "Everything in this backup is here already, perhaps in the trash"
                 : "Added \(notebooks) and \(folders)")
             if !report.problems.isEmpty { sheet = .notes(title: "What could not be restored", report.problems) }
         } catch {
-            library.problem = "The backup could not be restored. \(error.localizedDescription)"
+            // Some of it may be here already.
+            await library.load()
+            library.problem = "The backup could not be restored completely. \(error.localizedDescription)"
         }
     }
 }

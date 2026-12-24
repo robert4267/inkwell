@@ -35,6 +35,7 @@ enum TapSupport {
 /// An invisible text that tells a test what the page and the tools look like inside.
 struct TapProbe: View {
     let model: EditorModel
+    @Environment(AppWindow.self) private var window: AppWindow?
 
     private struct State: Encodable {
         let tool: String
@@ -75,20 +76,30 @@ struct TapProbe: View {
             selectedStrokes: model.selection?.strokes.count ?? 0, selectedItems: model.selection?.items.count ?? 0,
             isEditingText: model.editingItem != nil, canUndo: model.canUndo, canRedo: model.canRedo, zoom: zoom,
             paper: "\(page.paper.template.kind)", isDarkPaper: page.paper.isDark, pageWidth: page.size.width,
-            pageHeight: page.size.height, bookmarks: model.document.bookmarks.count, deleted: model.document.deleted.count,
+            pageHeight: page.size.height, bookmarks: model.document.shownPages(onlyBookmarks: true).count, deleted: model.document.deleted.count,
             tabs: model.workspace.documents.map(\.title),
             pageFrame: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init))
         return (try? JSONEncoder().encode(state)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
     var body: some View {
-        if UserDefaults.standard.bool(forKey: "probe") {
+        if UserDefaults.standard.bool(forKey: "probe"), window?.showsLibrary != true {
             GeometryReader { geometry in
                 Text(verbatim: " ")
                     .frame(width: 2, height: 2)
                     .accessibilityElement()
                     .accessibilityIdentifier("probe")
                     .accessibilityLabel(text(origin: geometry.frame(in: .global).origin))
+            }
+            // A place for gestures with several fingers, away from the bars.
+            .overlay {
+                GeometryReader { geometry in
+                    Color.clear
+                        .frame(width: geometry.size.width * 0.6, height: geometry.size.height * 0.5)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("middle")
+                        .position(x: geometry.size.width / 2, y: geometry.size.height * 0.55)
+                }
             }
             .allowsHitTesting(false)
             .task { if UserDefaults.standard.bool(forKey: "finger") { model.drawsWithFinger = true } }

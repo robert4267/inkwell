@@ -22,6 +22,7 @@ final class MediaSession {
     var hidesMenu = false
     /// Shown by the overlays when something could not be read.
     var problem: String?
+    static let deadLink = "The page behind this link is not in this notebook any more."
     /// The newest short move on the page. Stays set when it is over.
     var motion: PageMotion?
     /// Pictures chosen together that are still arriving.
@@ -96,14 +97,17 @@ extension EditorModel {
 
     /// Applies to the text in hand and to boxes made later.
     func changeTextStyle(_ change: (inout TextStyle) -> Void) {
-        var style = currentTextStyle
-        change(&style)
+        // New boxes get only what was changed, not everything special about this one.
+        var general = tools.text
+        change(&general)
         if let draft = media.draft {
-            if case .text = draft.content { send(.setText(style)) }
+            var style = currentTextStyle
+            change(&style)
+            if case .text = draft.content { send(.setText(general)) }
             media.draft = draft.withTextBox((draft.textBox ?? TextBox(text: "")).with(style: style))
             return
         }
-        send(.setText(style))
+        send(.setText(general))
         guard selectedItems.contains(where: { $0.textBox != nil }) else { return }
         changeSelectedText { box in
             var style = box.style
@@ -135,9 +139,9 @@ extension EditorModel {
             changeTextStyle { look.apply(to: &$0) }
             return
         }
-        var style = currentTextStyle
-        look.apply(to: &style)
-        send(.setText(style))
+        var general = tools.text
+        look.apply(to: &general)
+        send(.setText(general))
         guard selectedItems.contains(where: { $0.textBox != nil }) else { return }
         changeSelectedText { $0.with(look) }
     }
@@ -228,6 +232,8 @@ extension EditorModel {
         replace(item.with(content: .stickyNote(StickyNote(color: note.color, text: note.text,
                                                           isCollapsed: !note.isCollapsed))))
         media.motion = PageMotion.note(item.id, from: old, to: page)
+        // Folding and opening change which ink belongs to it.
+        if selection?.items == [item.id] { select(items: [item.id]) }
     }
 
     /// Shows what is under a piece of tape, or covers it again.
@@ -304,7 +310,7 @@ extension EditorModel {
     /// The selection as a sticker, or nil when nothing is selected.
     var selectionAsSticker: Sticker? {
         guard let selection else { return nil }
-        let items = Set(selection.items), strokes = Set(selection.strokes)
+        let items = Set(selection.items), strokes = inkOf(selection)
         return Sticker(items: page.items.filter { items.contains($0.id) },
                        strokes: page.strokes.filter { strokes.contains($0.id) })
     }

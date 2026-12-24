@@ -75,6 +75,8 @@ private struct LibraryEmpty: View {
                         Text("New notebook").fontWeight(.semibold).foregroundStyle(.white).padding(.horizontal, 10).frame(minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
+                    // White text needs the darker blue in both appearances.
+                    .tint(Color(red: 0.122, green: 0.471, blue: 0.784))
                 }
             }
             .foregroundStyle(ChromeColor.quiet)
@@ -94,6 +96,26 @@ extension LibraryEntry {
             LibraryWords.count(library.folders(in: folder.id).count + library.notebooks(in: folder.id).count,
                                "item", "items")
         case .notebook(let notebook): LibraryWords.date(notebook.edited)
+        }
+    }
+
+    /// With the folder it lies in, for lists that gather things from everywhere.
+    @MainActor
+    func detail(in state: LibraryState) -> String {
+        let parent: FolderID? = switch self {
+        case .folder(let folder): folder.parent
+        case .notebook(let notebook): notebook.folder
+        }
+        let detail = detail(in: state.library)
+        guard state.tab == .search || state.tab == .favorites, let parent,
+              let place = state.library.folder(parent) else { return detail }
+        return "\(place.name) \u{00B7} \(detail)"
+    }
+
+    var trashed: Date? {
+        switch self {
+        case .folder(let folder): folder.trashed
+        case .notebook(let notebook): notebook.trashed
         }
     }
 
@@ -184,7 +206,7 @@ private struct LibraryCell: View {
                 .foregroundStyle(ChromeColor.ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            Text(entry.detail(in: state.library)).font(.footnote).foregroundStyle(ChromeColor.quiet).lineLimit(1)
+            Text(entry.detail(in: state)).font(.footnote).foregroundStyle(ChromeColor.quiet).lineLimit(1)
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .top)
         .contentShape(.rect)
@@ -271,7 +293,7 @@ private struct LibraryRow: View {
                 .frame(width: 44, height: 58)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name).fontWeight(.semibold).foregroundStyle(ChromeColor.ink).lineLimit(2)
-                Text(entry.detail(in: state.library)).font(.footnote).foregroundStyle(ChromeColor.quiet)
+                Text(entry.detail(in: state)).font(.footnote).foregroundStyle(ChromeColor.quiet)
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)

@@ -75,6 +75,7 @@ struct EditorScreen: View {
             .overlay { CanvasOverlays(model: model) }
             .overlay { RulerOverlay(model: model) }
             .overlay { ZoomFrameLayer(model: model) }
+            .overlay { DamagedPageNote(model: model) }
             #if DEBUG
             .overlay { TapProbe(model: model) }
             #endif
@@ -129,5 +130,23 @@ private struct ZoomWindowLayer: View {
         }
         .allowsHitTesting(model.showsZoomWindow)
         .motion(Motion.panel, value: model.showsZoomWindow)
+    }
+}
+
+/// Says why nothing can be written on a page whose file is damaged.
+private struct DamagedPageNote: View {
+    let model: EditorModel
+
+    var body: some View {
+        if model.document.unreadable.contains(model.page.id) {
+            Text("This page could not be read. Its file was left alone, and nothing can be written here.")
+                .foregroundStyle(ChromeColor.ink)
+                .multilineTextAlignment(.center)
+                .padding(20)
+                .frame(maxWidth: 360)
+                .background(.regularMaterial, in: .rect(cornerRadius: 16))
+                .padding(24)
+                .allowsHitTesting(false)
+        }
     }
 }

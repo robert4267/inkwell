@@ -29,7 +29,7 @@ private struct MediaProblemAlert: ViewModifier {
     let model: EditorModel
 
     func body(content: Content) -> some View {
-        content.alert("Could not add this", isPresented: Binding(
+        content.alert(model.media.problem == MediaSession.deadLink ? "No page to open" : "Could not add this", isPresented: Binding(
             get: { model.media.problem != nil },
             set: { if !$0 { model.media.problem = nil } })) {
                 Button("OK", role: .cancel) {}

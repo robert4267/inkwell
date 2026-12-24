@@ -43,6 +43,17 @@ private struct ShapeOptions: View {
                              pattern: shape.pattern, fill: shape.fill)
     }
 
+    /// Lines and arrows cannot be filled.
+    private var hasNoInside: Bool {
+        if let item = model.singleItem, case .shape(let shape) = item.content { return shape.isConnector }
+        return ShapeItem(kind: model.tools.shape.kind).isConnector
+    }
+
+    /// Resizing a shape changes its line as well, to something between the choices.
+    private func nearestWidth(to width: CGFloat) -> CGFloat {
+        Self.widths.min { abs($0 - width) < abs($1 - width) } ?? width
+    }
+
     var body: some View {
         let look = self.look
         ForEach(ShapeItem.Kind.allCases, id: \.self) { kind in
@@ -60,12 +71,14 @@ private struct ShapeOptions: View {
         MediaColorButton(label: "Fill", color: look.fill, allowsNone: true) { color in
             model.changeShapes { $0.fill = color }
         }
+        .disabled(hasNoInside)
+        .opacity(hasNoInside ? 0.35 : 1)
     }
 
     private func lineMenu(_ look: ShapeSettings) -> some View {
         Menu {
             Picker("Thickness", selection: Binding(
-                get: { look.width }, set: { width in model.changeShapes { $0.width = width } })) {
+                get: { nearestWidth(to: look.width) }, set: { width in model.changeShapes { $0.width = width } })) {
                     ForEach(Self.widths, id: \.self) { width in
                         Text("\(Double(width).formatted()) pt").tag(width)
                     }
@@ -89,6 +102,8 @@ private struct ImageOptions: View {
     @State private var picksPhotos = false
     @State private var picksFiles = false
     @State private var takesPhoto = false
+    /// The page that was open when the pictures were chosen.
+    @State private var target: PageID?
 
     var body: some View {
         MediaButton(label: "Photos", symbol: "photo.on.rectangle") { picksPhotos = true }
@@ -118,11 +133,18 @@ private struct ImageOptions: View {
     }
 
     // The batch lives in the session, because the pill may go away while pictures are read.
-    private func begin() { model.media.batch = PlacedBatch(at: model.visibleCenter) }
+    private func begin() {
+        model.media.batch = PlacedBatch(at: model.visibleCenter)
+        target = model.page.id
+    }
 
     private func add(_ asset: PageAsset?) {
         guard let asset else {
             model.media.problem = "This picture could not be read."
+            return
+        }
+        guard target == model.page.id, !model.tools.isReadOnly else {
+            model.media.problem = "Another page was opened before the picture arrived. Please choose it again."
             return
         }
         let id = model.insert(asset, at: model.media.batch?.place)
@@ -145,10 +167,19 @@ struct MediaPasteButton: View {
 
     var body: some View {
         // The system button needs no permission question.
-        PasteButton(supportedContentTypes: MediaTransfer.types) { providers in
-            MediaTransfer.insert(providers, into: model)
+        Group {
+            if model.canPaste {
+                // Copied inside Inkwell, which the system button does not know.
+                Button("Paste", systemImage: "doc.on.clipboard") { model.pasteNewest() }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                PasteButton(supportedContentTypes: MediaTransfer.types) { providers in
+                    MediaTransfer.insert(providers, into: model)
+                }
+            }
         }
         .labelStyle(.iconOnly)
+        .controlSize(.large)
         .buttonBorderShape(.capsule)
         .tint(Color(uiColor: .mediaAccent))
         .frame(minWidth: 44, minHeight: 44)
@@ -168,7 +199,7 @@ private struct NoteOptions: View {
     ]
 
     var body: some View {
-        MediaColorRow(colors: Self.colors, current: current) { model.setNoteColor($0) }
+        MediaColorRow(colors: Self.colors, current: current, name: "Note colour") { model.setNoteColor($0) }
     }
 
     private var current: InkColor {

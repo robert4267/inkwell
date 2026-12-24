@@ -25,6 +25,8 @@ struct EditorShortcuts: View {
         }
         .frame(width: 0, height: 0)
         .opacity(0)
+        // Hiding alone leaves the buttons themselves in the tree.
+        .accessibilityElement(children: .ignore)
         .accessibilityHidden(true)
         .onReceive(center.publisher(for: Self.began[0])) { _ in isTyping = true }
         .onReceive(center.publisher(for: Self.began[1])) { _ in isTyping = true }

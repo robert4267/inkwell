@@ -30,7 +30,10 @@ struct LinkEditor: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit { linkToAddress() }
-            Button("Set") { linkToAddress() }.disabled(LinkText.url(from: address) == nil)
+            Button { linkToAddress() } label: {
+                Text("Set").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+            .disabled(LinkText.url(from: address) == nil)
         }
         .frame(minHeight: 44)
     }
@@ -48,7 +51,8 @@ struct LinkEditor: View {
     private var current: ItemLink? { model.textTarget?.textBox?.link }
 
     private var pageTitle: String {
-        guard case .page(let id)? = current, let index = model.document.index(of: id) else { return "Link to a page" }
+        guard case .page(let id)? = current else { return "Link to a page" }
+        guard let index = model.document.index(of: id) else { return "Deleted page" }
         return "Page \(index + 1)"
     }
 
@@ -70,6 +74,7 @@ enum LinkText {
         let lower = text.lowercased()
         if lower.hasPrefix("mailto:") { return text.contains("@") ? URL(string: text) : nil }
         let hasScheme = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        if !hasScheme, text.contains("@"), !text.contains("/") { return URL(string: "mailto:" + text) }
         guard let url = URL(string: hasScheme ? text : "https://" + text), let host = url.host(),
               host.contains(".") else { return nil }
         return url

@@ -16,9 +16,15 @@ final class LibraryModel {
 
     /// Notebooks open in any window.
     @ObservationIgnored private var documents: [NotebookID: EditorDocument] = [:]
-    /// Asks whichever window shows the notebook to close its tab.
-    @ObservationIgnored private var owners: [NotebookID: () -> Void] = [:]
+    /// The window that shows a notebook, and how to ask it to close the tab.
+    private struct Owner {
+        weak var window: AppWindow?
+        let close: () -> Void
+    }
+
+    @ObservationIgnored private var owners: [NotebookID: Owner] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var lastChanges: [NotebookID: Date] = [:]
     /// How many saves were asked for.
     @ObservationIgnored private var changes = 0
     @ObservationIgnored private var lateFlush: Task<Void, Never>?
@@ -93,10 +99,11 @@ final class LibraryModel {
     }
 
     /// The folder and everything below it.
-    func tree(below folder: FolderID) -> Set<FolderID> {
+    func tree(below folder: FolderID, withTrashed: Bool = true) -> Set<FolderID> {
         var found: Set<FolderID> = [folder], open = [folder]
         while let next = open.popLast() {
-            for child in contents.folders where child.parent == next && found.insert(child.id).inserted {
+            for child in contents.folders where child.parent == next && (withTrashed || child.trashed == nil)
+                && found.insert(child.id).inserted {
                 open.append(child.id)
             }
         }
@@ -169,9 +176,11 @@ final class LibraryModel {
 
     /// Cannot be undone. A folder takes everything in it along.
     func deleteForever(folders: Set<FolderID>, notebooks: Set<NotebookID>) {
-        let allFolders = folders.reduce(into: Set<FolderID>()) { $0.formUnion(tree(below: $1)) }
-        let allNotebooks = notebooks.union(contents.notebooks.filter { $0.folder.map(allFolders.contains) ?? false }.map(\.id))
-        for id in allNotebooks { owners[id]?() }
+        // What was thrown away by itself has its own entry in the trash and stays there.
+        let allFolders = folders.reduce(into: Set<FolderID>()) { $0.formUnion(tree(below: $1, withTrashed: false)) }
+        let inside = contents.notebooks.filter { $0.trashed == nil && ($0.folder.map(allFolders.contains) ?? false) }
+        let allNotebooks = notebooks.union(inside.map(\.id))
+        for id in allNotebooks { closeTab(id) }
         contents.notebooks.removeAll { allNotebooks.contains($0.id) }
         contents.folders.removeAll { allFolders.contains($0.id) }
         save { store in
@@ -182,16 +191,25 @@ final class LibraryModel {
 
     func duplicate(_ id: NotebookID) {
         guard let source = notebook(id) else { return }
-        let copy = NotebookInfo(title: "\(source.title) copy", cover: source.cover, folder: source.folder,
+        var title = "\(source.title) copy", number = 2
+        while contents.notebooks.contains(where: { $0.title == title }) {
+            title = "\(source.title) copy \(number)"
+            number += 1
+        }
+        let copy = NotebookInfo(title: title, cover: source.cover, folder: source.folder,
                                 isLocked: source.isLocked)
         contents.notebooks.append(copy)
         save { try await $0.duplicate(id, as: copy) }
     }
 
     /// Adds pages at the end of another notebook, open or not. True once they are on disk.
-    func append(_ pages: [PageDocument], to id: NotebookID) async -> Bool {
+    /// Bookmarks and outline titles belong to the new pages.
+    func append(_ pages: [PageDocument], to id: NotebookID, bookmarks: Set<PageID> = [],
+                titles: [PageID: String] = [:]) async -> Bool {
         guard !pages.isEmpty, let document = await document(for: id) else { return false }
         document.insert(pages, at: document.pages.count)
+        for page in bookmarks { document.toggleBookmark(page) }
+        for (page, title) in titles { document.setOutline(title, for: page) }
         do {
             try await document.session.flush()
             return true
@@ -205,12 +223,15 @@ final class LibraryModel {
     private func save(_ work: @escaping @Sendable (any LibraryStoring) async throws -> Void) {
         let store = store, before = saving
         changes += 1
+        let asked = changes
         saving = Task {
             await before?.value
             do {
                 try await work(store)
             } catch {
                 problem = "A change could not be saved. \(error.localizedDescription)"
+                // Show what is really there, unless something newer is on its way.
+                if asked == changes, let real = try? await store.contents().library, asked == changes { contents = real }
             }
         }
     }
@@ -238,29 +259,45 @@ final class LibraryModel {
     }
 
     /// A notebook is open in one window at a time. The window that had it closes its tab.
-    func claim(_ document: EditorDocument, closing: @escaping () -> Void) {
+    func claim(_ document: EditorDocument, for window: AppWindow, closing: @escaping () -> Void) {
         let id = document.id
-        let former = owners.updateValue(closing, forKey: id)
-        former?()
-        owners[id] = closing
+        let owner = Owner(window: window, close: closing)
+        let former = owners.updateValue(owner, forKey: id)
+        former?.close()
+        owners[id] = owner
         documents[id] = document
     }
 
     func release(_ id: NotebookID) { owners[id] = nil }
 
+    func isOpen(_ id: NotebookID, elsewhereThan window: AppWindow) -> Bool {
+        owners[id]?.window.map { $0 !== window } ?? false
+    }
+
+    /// Closes the tab of a notebook, whichever window shows it.
+    func closeTab(_ id: NotebookID) { owners[id]?.close() }
+
     private func closeUnreachable() {
         let kept = Set(reachable.map(\.id))
-        for (id, close) in owners where !kept.contains(id) { close() }
+        for (id, owner) in owners where !kept.contains(id) { owner.close() }
     }
 
     /// Strokes are on their way to the disk already. This keeps the date and finds out about errors.
     private func noteChange(in id: NotebookID) {
         if let edited = notebook(id)?.edited, Date().timeIntervalSince(edited) > 30 { change(id) { $0.edited = Date() } }
-        lateFlush?.cancel()
+        lastChanges[id] = Date()
+        guard lateFlush == nil else { return }
         lateFlush = Task {
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { await flush() }
+            lateFlush = nil
+            await flush()
         }
+    }
+
+    /// While writing the date is only kept roughly. When the user looks at the library it must be exact.
+    func noteLastChanges() {
+        for (id, date) in lastChanges { change(id) { $0.edited = date } }
+        lastChanges = [:]
     }
 
     /// Returns once everything is on disk.
@@ -290,7 +327,10 @@ final class LibraryModel {
     /// Touch ID, Face ID or the passcode of the iPad. Without a passcode there is nothing to ask for.
     nonisolated static func authenticate(reason: String) async -> Bool {
         let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            return error?.code == LAError.passcodeNotSet.rawValue
+        }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 

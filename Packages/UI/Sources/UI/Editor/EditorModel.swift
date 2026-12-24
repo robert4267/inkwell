@@ -160,9 +160,11 @@ final class EditorModel {
         let before = tools.kind
         tools.reduce(action)
         saveTools()
+        if tools.isReadOnly { pageMenu = nil }
         if tools.kind != before || tools.isReadOnly {
             finishEditing()
-            if tools.kind != .lasso { clearSelection() }
+            // Elements can keep what was selected as a sticker.
+            if ![.lasso, .elements].contains(tools.kind) || tools.isReadOnly { clearSelection() }
         }
         syncInput()
     }
@@ -182,6 +184,7 @@ final class EditorModel {
     private func syncInput() {
         input.tool = tools.active
         input.options = inputOptions
+        viewport.offersNewPage = !tools.isReadOnly
     }
 
     /// Also used by the zoom window's own input.
@@ -208,6 +211,11 @@ final class EditorModel {
         page = page.applying(edit)
         index.apply(edit)
         document.update(page, after: edit)
+        // The disk holds unfinished typing as well, which this edit does not know.
+        if draftPage != nil {
+            draftPage = nil
+            document.session.write(page)
+        }
         let page = page
         everyRenderer { $0.enqueuePage(page, change: .edited(edit)) }
     }
@@ -216,8 +224,12 @@ final class EditorModel {
     func redo() { step { $0.redo() } }
 
     private func step(_ take: (inout UndoStack) -> [PageEdit]) {
+        guard !tools.isReadOnly else { return }
+        let fresh = freshItem
         finishEditing()
         clearSelection()
+        // Leaving a new empty box is all there is to undo.
+        if let fresh, !page.items.contains(where: { $0.id == fresh }) { return }
         take(&undoStack).forEach(apply)
         refreshUndoState()
     }
@@ -245,11 +257,23 @@ final class EditorModel {
 
     func setPaper(_ paper: Paper) { perform(page.changingPaper(to: paper)) }
 
+    /// New on the page and not in the undo history yet, because the user still types in it.
+    @ObservationIgnored private var freshItem: ItemID?
+
     /// Puts a new item on the page and selects it, or starts typing when it is text.
     func insert(_ item: PageItem, editsText: Bool = false) {
         clearSelection()
-        perform(page.appending(item))
-        if editsText { beginEditing(item.id) } else { select(items: [item.id]) }
+        guard editsText else {
+            perform(page.appending(item))
+            select(items: [item.id])
+            return
+        }
+        guard !document.unreadable.contains(page.id) else { return }
+        finishEditing()
+        // Becomes an undo step when typing ends, together with its text.
+        apply(page.appending(item))
+        freshItem = item.id
+        beginEditing(item.id)
     }
 
     /// Changes one item together with its connectors and the ink on a note.
@@ -288,13 +312,59 @@ final class EditorModel {
     /// Called by the text editor before it goes away. An empty text box is removed.
     func finishEditing(with item: PageItem) {
         guard editingItem == item.id else { return }
-        if case .text(let box) = item.content, box.text.isEmpty {
-            perform(ItemEditor.delete(item.id, in: page))
+        let isFresh = freshItem == item.id
+        freshItem = nil
+        if isFresh, let index = page.items.firstIndex(where: { $0.id == item.id }) {
+            apply(PageEdit(itemRemovals: [.init(index: index, item: page.items[index])]))
+        }
+        if case .text(let box) = item.content, box.text.allSatisfy(\.isWhitespace) {
+            if !isFresh { perform(ItemEditor.delete(item.id, in: page)) }
         } else {
-            perform(ItemEditor.replace(item, in: page))
+            perform(isFresh ? page.appending(item) : ItemEditor.replace(item, in: page))
         }
         editingItem = nil
+        dropDraft()
         syncHidden()
+    }
+
+    // MARK: Typing that is not finished
+
+    /// The page as it is on disk while someone types. Nil when that is `page` itself.
+    @ObservationIgnored private var draftPage: PageDocument?
+    @ObservationIgnored private var newestDraft: PageItem?
+    @ObservationIgnored private var draftTimer: Task<Void, Never>?
+
+    /// Saves typed text about once a second, so that a crash does not take it along. It becomes one undo step at the end.
+    func keepDraft(_ item: PageItem) {
+        newestDraft = item
+        guard draftTimer == nil else { return }
+        draftTimer = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { keepDraftNow() }
+        }
+    }
+
+    func keepDraftNow() {
+        draftTimer?.cancel()
+        draftTimer = nil
+        guard let item = newestDraft, item.id == editingItem, !document.unreadable.contains(page.id) else { return }
+        newestDraft = nil
+        let saved = draftPage ?? page
+        let edit = ItemEditor.replace(item, in: saved)
+        guard !edit.isEmpty else { return }
+        let new = saved.applying(edit)
+        draftPage = new
+        document.session.record(edit, page: new)
+    }
+
+    /// The page counts again. Writes it as a whole, because what is on disk went its own way.
+    private func dropDraft() {
+        draftTimer?.cancel()
+        draftTimer = nil
+        newestDraft = nil
+        guard draftPage != nil else { return }
+        draftPage = nil
+        document.session.write(page)
     }
 
     /// Set by the text editor while it is open. Must call `finishEditing(with:)`.
@@ -303,7 +373,12 @@ final class EditorModel {
     func finishEditing() {
         guard editingItem != nil else { return }
         commitEditor?()
+        // The editor was not on screen yet.
+        if let id = editingItem, id == freshItem, let item = page.items.first(where: { $0.id == id }) {
+            finishEditing(with: item)
+        }
         editingItem = nil
+        dropDraft()
         syncHidden()
     }
 
@@ -335,6 +410,7 @@ final class EditorModel {
     func clearSelection() {
         endTransform()
         selection = nil
+        if media.cropping != nil { media.cropping = nil }
     }
 
     /// Shows the selection moved, scaled or rotated, relative to where it was picked up.
@@ -396,10 +472,19 @@ final class EditorModel {
     private static var clipboardCount = 0
     var canPaste: Bool { EditorModel.clipboard != nil }
 
+    /// The chosen strokes and everything written on the chosen notes, which leaves together with them.
+    func inkOf(_ selection: PageSelection) -> Set<StrokeID> {
+        Set(selection.strokes).union(selection.items.flatMap { ItemEditor.strokes(onNote: $0, in: page) })
+    }
+
+    /// Where the last paste without a place went, and how many there were.
+    private static var pastes: (place: CGPoint, count: Int)?
+
     func copySelection() {
         guard let selection else { return }
         EditorModel.clipboardCount = UIPasteboard.general.changeCount
-        let strokes = Set(selection.strokes), items = Set(selection.items)
+        EditorModel.pastes = nil
+        let strokes = inkOf(selection), items = Set(selection.items)
         EditorModel.clipboard = PageDocument(size: page.size,
                                              items: page.items.filter { items.contains($0.id) },
                                              strokes: page.strokes.filter { strokes.contains($0.id) })
@@ -412,9 +497,10 @@ final class EditorModel {
 
     /// Whatever was copied last, here or in another app. In the middle of the view, or around `point`.
     func pasteNewest(at point: CGPoint? = nil) {
+        guard !tools.isReadOnly else { return }
         let board = UIPasteboard.general
         let isNewer = canPaste ? board.changeCount != EditorModel.clipboardCount : true
-        if isNewer, board.hasImages || board.hasStrings {
+        if isNewer, board.holdsMedia {
             MediaTransfer.insert(board.itemProviders, into: self, at: point)
         } else {
             paste(at: point)
@@ -427,7 +513,14 @@ final class EditorModel {
         let all = lasso.refreshed(PageSelection(strokes: source.strokes.map(\.id), items: source.items.map(\.id),
                                                 bounds: .zero), in: source)
         guard !all.isEmpty else { return }
-        let target = point ?? visibleCenter
+        var target = point ?? visibleCenter
+        if point == nil {
+            // One exactly on top of another would look as if nothing happened.
+            let earlier = EditorModel.pastes.flatMap { $0.place == target ? $0.count : nil } ?? 0
+            EditorModel.pastes = (target, earlier + 1)
+            target.x += CGFloat(earlier % 10) * 16
+            target.y += CGFloat(earlier % 10) * 16
+        }
         let offset = CGVector(dx: target.x - all.bounds.midX, dy: target.y - all.bounds.midY)
         // Duplicating inside the source page gives fresh IDs and keeps connectors attached.
         let copy = lasso.duplicate(all, offset: offset, in: source)
@@ -445,7 +538,8 @@ final class EditorModel {
 
     func open(_ document: EditorDocument) {
         workspace.select(document)
-        tabsChanged?()
+        // Last, because the window remembers which one is in front.
+        defer { tabsChanged?() }
         guard document !== self.document else { return }
         leavePage()
         self.document = document
@@ -455,6 +549,8 @@ final class EditorModel {
     }
 
     func close(_ closing: EditorDocument) {
+        // A closed tab can still be tapped while it slides away.
+        guard workspace.documents.contains(where: { $0 === closing }) else { return }
         if closing === document { finishEditing() }
         guard workspace.documents.count > 1 else {
             closeLast?()
@@ -550,6 +646,7 @@ final class EditorModel {
         clearSelection()
         pendingLoop = nil
         tidied = []
+        undoStack.endGroup()
         document.history[page.id] = undoStack
     }
 
@@ -601,6 +698,14 @@ extension EditorModel: InkInputDelegate {
         needsFrame()
     }
 
+    /// The tape under a mere tap with the tape tool, which turns it over instead of adding a dot.
+    private func tapeTapped(by stroke: Stroke) -> StrokeID? {
+        guard let start = stroke.points.first?.location,
+              stroke.points.allSatisfy({ hypot($0.location.x - start.x, $0.location.y - start.y) <= 4 / camera.transform.zoom })
+        else { return nil }
+        return PageHitTester(page: page, index: index).stroke(at: start, tolerance: 0, tools: [.tape])
+    }
+
     func inkInput(didFinish stroke: Stroke) {
         setDrawing(false)
         if isHeldDot(stroke), takeLoop(at: stroke.points[0].location) {
@@ -608,8 +713,14 @@ extension EditorModel: InkInputDelegate {
             needsFrame()
             return
         }
+        if stroke.style.tool == .tape, let tape = tapeTapped(by: stroke) {
+            mailbox.clear(stroke.id)
+            toggleTape(tape)
+            needsFrame()
+            return
+        }
         var stroke = stroke
-        if tools.isShapePen, let shape = recognizer.recognize(stroke.points) {
+        if tools.isShapePen, ruler == nil, let shape = recognizer.recognize(stroke.points) {
             stroke = Stroke(id: stroke.id, style: ShapeRecognizer.style(for: stroke.style),
                             points: recognizer.points(for: shape, like: stroke.points))
             tidied.insert(stroke.id)
@@ -648,13 +759,26 @@ extension EditorModel: InkInputDelegate {
 
     func inkInput(didErase path: [CGPoint], phase: InputPhase) {
         setDrawing(phase == .began || phase == .moved)
-        guard case .eraser(let settings) = tools.active else { return }
+        guard case .eraser(let settings) = tools.active else {
+            // Another tool was chosen meanwhile. What comes next is not part of this step.
+            if phase == .ended || phase == .cancelled {
+                undoStack.endGroup()
+                refreshUndoState()
+            }
+            return
+        }
+        if phase == .cancelled {
+            // It was the start of a gesture with two fingers, not an erasing.
+            undoStack.cancelGroup().forEach(apply)
+            refreshUndoState()
+            return
+        }
         if palette != nil { palette = nil }
         if phase == .began { undoStack.beginGroup() }
         if !path.isEmpty {
             perform(strokeEraser.erase(page, index: index, along: path, settings: settings))
         }
-        if phase == .ended || phase == .cancelled {
+        if phase == .ended {
             undoStack.endGroup()
             refreshUndoState()
             send(.finishedErasing)
@@ -667,7 +791,7 @@ extension EditorModel: InkInputDelegate {
         switch command {
         case .undo: undo()
         case .redo: redo()
-        case .toggleEraser: send(.toggleEraser)
+        case .toggleEraser: if !tools.isReadOnly { send(.toggleEraser) }
         case .showPalette(let point):
             Motion.perform(Motion.quick) {
                 palette = palette == nil
@@ -683,6 +807,7 @@ extension EditorModel: InkInputDelegate {
 
     func inkInput(didTrace path: [CGPoint], phase: InputPhase) {
         setDrawing(phase == .began || phase == .moved)
+        if palette != nil { palette = nil }
         switch tools.active {
         case .lasso(let settings): traceLasso(path, phase: phase, settings: settings)
         case .laser:
@@ -715,10 +840,11 @@ extension EditorModel: InkInputDelegate {
         }
         if let start = dragStart, let end = path.last { trace.draft = draft(from: start, to: end) }
         guard phase == .ended || phase == .cancelled else { return }
-        let finished = trace.draft
+        let finished = trace.draft, start = dragStart, end = path.last ?? start
         trace.draft = nil
         dragStart = nil
-        if phase == .ended, let finished, max(finished.frame.width, finished.frame.height) >= 8 {
+        // Shorter is a slip of the hand. The draft itself does not tell, because it is never tiny.
+        if phase == .ended, let finished, let start, let end, max(abs(end.x - start.x), abs(end.y - start.y)) >= 8 {
             insert(finished, editsText: tools.kind == .text || tools.kind == .stickyNote)
         }
     }
@@ -734,7 +860,9 @@ extension EditorModel: InkInputDelegate {
             guard shape.isConnector else { return PageItem(id: id, frame: box, content: .shape(shape)) }
             let reach = 14 / camera.transform.zoom
             let from = ItemEditor.nearestAnchor(to: start, in: page, within: reach)
-            let to = ItemEditor.nearestAnchor(to: end, in: page, within: reach)
+            var to = ItemEditor.nearestAnchor(to: end, in: page, within: reach)
+            // Both ends in one place would make a line nobody can see.
+            if let from, let there = to, from.point == there.point { to = nil }
             return ItemEditor.connector(PageItem(id: id, frame: box, content: .shape(shape)),
                                         from: from?.point ?? start, to: to?.point ?? end,
                                         startItem: from?.item, endItem: to?.item)
@@ -744,9 +872,18 @@ extension EditorModel: InkInputDelegate {
                                                   height: max(box.height, height)),
                             content: .text(TextBox(text: "", style: tools.text)))
         case .stickyNote:
-            return PageItem(id: id, frame: box, content: .stickyNote(StickyNote(color: tools.noteColor)))
+            // Small enough to be a slip of the hand, too small to write on.
+            let size = CGSize(width: max(box.width, 60), height: max(box.height, 60))
+            return PageItem(id: id, frame: onPage(CGRect(origin: box.origin, size: size)),
+                            content: .stickyNote(StickyNote(color: tools.noteColor)))
         case .lasso, .pen, .eraser, .elements, .image, .laser: return nil
         }
+    }
+
+    /// Moved so that nothing hangs over the edge of the page.
+    private func onPage(_ frame: CGRect) -> CGRect {
+        CGRect(x: max(0, min(frame.minX, page.size.width - frame.width)),
+               y: max(0, min(frame.minY, page.size.height - frame.height)), width: frame.width, height: frame.height)
     }
 
     private func shapeItem() -> ShapeItem {
@@ -767,6 +904,11 @@ extension EditorModel: InkInputDelegate {
         if takeLoop(at: point) { return }
         let tolerance = 10 / camera.transform.zoom
         let tester = PageHitTester(page: page, index: index)
+        // Writing on top of the tape does not hold it down.
+        if let id = tester.stroke(at: point, tolerance: 0, tools: [.tape]) {
+            toggleTape(id)
+            return
+        }
         let hit = tester.topmost(at: point, tolerance: tolerance)
         if case .stroke(let id)? = hit, page.strokes.contains(where: { $0.id == id && $0.style.tool == .tape }) {
             toggleTape(id)
@@ -807,13 +949,15 @@ extension EditorModel: InkInputDelegate {
         case .text:
             let width = max(120, min(260, page.size.width - point.x - 12))
             let height = TextLayout.height(of: "", style: tools.text, width: width)
-            insert(PageItem(frame: CGRect(x: point.x, y: point.y - height / 2, width: width, height: height),
+            insert(PageItem(frame: CGRect(x: max(0, min(point.x, page.size.width - width - 12)),
+                                          y: max(0, min(point.y - height / 2, page.size.height - height)),
+                                          width: width, height: height),
                             content: .text(TextBox(text: "", style: tools.text))), editsText: true)
         case .stickyNote:
-            insert(PageItem(frame: CGRect(x: point.x - 70, y: point.y - 70, width: 140, height: 140),
+            insert(PageItem(frame: onPage(CGRect(x: point.x - 70, y: point.y - 70, width: 140, height: 140)),
                             content: .stickyNote(StickyNote(color: tools.noteColor))), editsText: true)
         case .shapes:
-            insert(PageItem(frame: CGRect(x: point.x - 50, y: point.y - 35, width: 100, height: 70),
+            insert(PageItem(frame: onPage(CGRect(x: point.x - 50, y: point.y - 35, width: 100, height: 70)),
                             content: .shape(shapeItem())))
         case .lasso, .pen, .eraser, .elements, .image, .laser: break
         }
@@ -844,7 +988,8 @@ extension EditorModel: InkInputDelegate {
     private func follow(_ link: ItemLink) {
         switch link {
         case .url(let url): openedURL = url
-        case .page(let id): if let i = document.index(of: id) { goToPage(i) }
+        case .page(let id):
+            if let i = document.index(of: id) { goToPage(i) } else { media.problem = MediaSession.deadLink }
         }
     }
 }
@@ -882,8 +1027,14 @@ extension EditorModel: ViewportDelegate {
     func viewportCanvasIsReady(_ viewport: ViewportController) async { await renderer.screenIsComplete() }
 
     func viewportDidRequestPage(_ viewport: ViewportController) {
+        guard !tools.isReadOnly else { return }
         document.insert([PageDocument(size: page.size, paper: page.paper)], at: document.pages.count)
     }
+}
+
+extension UIPasteboard {
+    /// Pictures, text or a PDF.
+    var holdsMedia: Bool { hasImages || hasStrings || contains(pasteboardTypes: ["com.adobe.pdf"]) }
 }
 
 extension InkColor {

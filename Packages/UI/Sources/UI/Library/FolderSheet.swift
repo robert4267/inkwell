@@ -8,6 +8,8 @@ struct FolderSheet: View {
     let folder: LibraryFolder?
     @State private var name: String
     @State private var look: FolderLook
+    /// A second quick tap must not make everything twice.
+    @State private var isDone = false
     @Environment(\.dismiss) private var dismiss
 
     init(state: LibraryState, folder: LibraryFolder?) {
@@ -22,7 +24,7 @@ struct FolderSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     FolderPicture(look: look).frame(width: 150).frame(maxWidth: .infinity)
-                    NameField(name: $name, prompt: "New folder", submit: save)
+                    NameField(name: $name, prompt: folder?.name ?? "New folder", submit: save)
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Colour").font(.headline)
                         DotGrid(values: FolderLook.Tint.allCases, chosen: look.tint, color: { $0.hex },
@@ -91,6 +93,8 @@ struct FolderSheet: View {
 
     private func setButton(_ set: FolderSet) -> some View {
         Button {
+            guard !isDone else { return }
+            isDone = true
             state.add(set)
             dismiss()
         } label: {
@@ -110,6 +114,8 @@ struct FolderSheet: View {
     }
 
     private func save() {
+        guard !isDone else { return }
+        isDone = true
         guard let folder else {
             state.createFolder(name: name, look: look)
             dismiss()
@@ -156,7 +162,14 @@ struct MoveSheet: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Self.places(for: picks, in: state.library)) { row($0) }
+                    let places = Self.places(for: picks, in: state.library)
+                    ForEach(places) { row($0) }
+                    if places.allSatisfy(isHere) {
+                        Text("There is no other place yet. Make a folder first.")
+                            .font(.callout)
+                            .foregroundStyle(ChromeColor.quiet)
+                            .padding(20)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -168,6 +181,12 @@ struct MoveSheet: View {
             }
         }
         .tint(ChromeColor.accent)
+    }
+
+    /// Everything chosen lies there already.
+    private func isHere(_ place: Place) -> Bool {
+        picks.folders.allSatisfy { state.library.folder($0)?.parent == place.id }
+            && picks.notebooks.allSatisfy { state.library.notebook($0)?.folder == place.id }
     }
 
     private func row(_ place: Place) -> some View {
@@ -192,6 +211,7 @@ struct MoveSheet: View {
             .contentShape(.rect)
         }
         .buttonStyle(ChromeButtonStyle())
+        .disabled(isHere(place))
     }
 }
 

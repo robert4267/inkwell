@@ -58,12 +58,16 @@ struct ColorPopover: View {
                         model.send(.addPenColor(color))
                     }
                     settings.remember(color)
-                } label: { ColorSwatch(color: color, isOn: model.tools.penStyle.color == color) }
+                } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn(color)) }
                     .buttonStyle(ChromeButtonStyle())
                     .accessibilityLabel(color.chromeName)
+                    .accessibilityAddTraits(isOn(color) ? .isSelected : [])
             }
         }
     }
+
+    /// By hex value, because the first quick colours are not made from one.
+    private func isOn(_ color: InkColor) -> Bool { model.tools.penStyle.color.hex == color.hex }
 
     private var quickColors: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -112,7 +116,13 @@ private struct CustomColor: View {
             }
             if slot == nil {
                 Button {
-                    let ink = InkColor(chrome: color)
+                    // What was typed counts, also without pressing Use.
+                    guard let ink = InkColor(hex: hex) else {
+                        isInvalid = true
+                        return
+                    }
+                    isInvalid = false
+                    color = ink.chromeColor
                     model.send(.addPenColor(ink))
                     ChromeSettings.shared.remember(ink)
                 } label: { Label("Add to quick colours", chrome: .plus).frame(maxWidth: .infinity, minHeight: 32) }
@@ -126,13 +136,9 @@ private struct CustomColor: View {
             hex = ink.hex
             isInvalid = false
             hasChanged = true
-            if let slot {
-                model.send(.replacePenColor(slot: slot, ink))
-            } else {
-                model.send(.setPenColor(ink))
-            }
+            use(ink)
         }
-        .onDisappear { if slot != nil, hasChanged { ChromeSettings.shared.remember(InkColor(chrome: color)) } }
+        .onDisappear { if hasChanged { ChromeSettings.shared.remember(InkColor(chrome: color)) } }
     }
 
     private func applyHex() {
@@ -141,7 +147,15 @@ private struct CustomColor: View {
             return
         }
         isInvalid = false
-        color = ink.chromeColor
+        if ink == InkColor(chrome: color) { use(ink) } else { color = ink.chromeColor }
+    }
+
+    private func use(_ ink: InkColor) {
+        if let slot {
+            model.send(.replacePenColor(slot: slot, ink))
+        } else {
+            model.send(.setPenColor(ink))
+        }
     }
 }
 

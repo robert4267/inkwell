@@ -77,10 +77,12 @@ public struct TextPlacement: Equatable, Sendable {
     public let spans: [TextSpan]
     /// Whether colours are adapted to something dark behind the text.
     public let isOnDark: Bool
+    public let isLink: Bool
 
     fileprivate init(_ box: TextBox, frame: CGRect, style: TextStyle, isOnDark: Bool, isCenteredVertically: Bool = false) {
         text = box.text
         spans = box.spans
+        isLink = box.link != nil
         self.frame = frame
         self.style = style
         self.isOnDark = isOnDark
@@ -90,7 +92,13 @@ public struct TextPlacement: Equatable, Sendable {
 
     /// The text as it is drawn.
     public var attributedText: NSAttributedString {
-        TextLayout.attributedString(text, style: style, color: color, spans: spans, isOnDark: isOnDark)
+        let string = TextLayout.attributedString(text, style: style, color: color, spans: spans, isOnDark: isOnDark)
+        guard isLink, string.length > 0 else { return string }
+        // Shows where to tap.
+        let marked = NSMutableAttributedString(attributedString: string)
+        marked.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue,
+                            range: NSRange(location: 0, length: marked.length))
+        return marked
     }
 
     /// For letters that look like `run`, or like the box when nil.

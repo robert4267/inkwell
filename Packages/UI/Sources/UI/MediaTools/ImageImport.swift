@@ -27,7 +27,8 @@ enum ImageImport {
         let isUpright = (info[kCGImagePropertyOrientation] as? Int ?? 1) == 1
         let type = CGImageSourceGetType(source) as String?
         let keeps = [UTType.heic, .png, .jpeg].contains { $0.identifier == type }
-        if keeps, isUpright, max(width, height) <= largestSide { return PageAsset(kind: .image, data: data) }
+        if keeps, isUpright, max(width, height) <= largestSide,
+           CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete { return PageAsset(kind: .image, data: data) }
 
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

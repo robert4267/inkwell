@@ -49,8 +49,14 @@ enum ItemGeometry {
     static func localOutline(of item: PageItem) -> [CGPoint] {
         var corners = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]
         switch item.content {
-        case .text, .stickyNote:
+        case .text:
             break
+        case .stickyNote(let note):
+            // Folded, only a small sheet in the corner is left.
+            if note.isCollapsed {
+                let x = min(1, 26 / max(item.frame.width, 1)), y = min(1, 26 / max(item.frame.height, 1))
+                corners = [.zero, CGPoint(x: x, y: 0), CGPoint(x: x, y: y), CGPoint(x: 0, y: y)]
+            }
         case .image(let image):
             if image.crop.count > 2 { corners = image.crop }
         case .shape(let shape):

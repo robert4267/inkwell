@@ -119,7 +119,7 @@ final class ChromeSettingsTests: XCTestCase {
         XCTAssertEqual(choice.size, CGSize(width: 792, height: 612))
 
         let pdf = PageAsset(kind: .pdf, data: Data([1]))
-        choice.use(pdf, natural: CGSize(width: 500, height: 700), fitsPage: true)
+        choice.use(pdf, natural: CGSize(width: 500, height: 700), isDark: false, fitsPage: true)
         XCTAssertEqual(choice.size.width, 500, accuracy: 0.01)
         XCTAssertEqual(choice.size.height, 700, accuracy: 0.01)
         XCTAssertEqual(choice.paper.template.asset, pdf)

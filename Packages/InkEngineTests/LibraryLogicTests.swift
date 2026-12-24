@@ -106,7 +106,7 @@ final class LibraryLogicTests: XCTestCase {
 
         let set = try XCTUnwrap(FolderSet.all.first)
         state.add(set)
-        XCTAssertEqual(state.library.contents.folders.map(\.name), set.folders.map(\.name))
+        XCTAssertEqual(state.library.contents.folders.map(\.name), set.folders.reversed().map(\.name))
         let used = try XCTUnwrap(state.library.contents.folders.first?.id)
         let undo = try XCTUnwrap(state.toast?.action)
         state.library.move(folders: [], notebooks: [a], to: used)
@@ -122,7 +122,10 @@ final class LibraryLogicTests: XCTestCase {
         let note = add("Note", to: state, in: folder)
         await state.trash(LibraryPicks(notebooks: [note]))
         await state.deleteForever(LibraryPicks(folders: [folder]))
-        XCTAssertNil(state.library.notebook(note), "a folder takes along what it held, also from the trash")
+        XCTAssertNotNil(state.library.notebook(note)?.trashed, "it was thrown away by itself, so it stays in the trash")
+        state.restore(LibraryPicks(notebooks: [note]))
+        XCTAssertNil(try XCTUnwrap(state.library.notebook(note)).folder, "its folder is gone")
+        await state.deleteForever(LibraryPicks(notebooks: [note]))
 
         let second = addFolder("Second", to: state)
         let kept = add("Kept", to: state, in: second)
@@ -175,6 +178,9 @@ final class LibraryLogicTests: XCTestCase {
         state.createNotebook(title: "  ", cover: nil, page: EditorDocument.firstPage)
         let made = try XCTUnwrap(state.library.notebooks(in: folder).first)
         XCTAssertEqual(made.title, "Untitled notebook")
+        state.createQuickNote()
+        XCTAssertEqual(state.library.notebooks(in: folder).count, 1, "a second quick tap makes nothing")
+        while state.isOpening { try await Task.sleep(for: .milliseconds(10)) }
         state.show(.favorites)
         state.createNotebook(title: "Top", cover: nil, page: EditorDocument.firstPage)
         XCTAssertEqual(state.library.notebooks(in: nil).map(\.title), ["Top"])

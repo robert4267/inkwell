@@ -1,4 +1,5 @@
 import Accessibility
+import AudioToolbox
 import SwiftUI
 
 /// Small countdown and stopwatch that floats over the page. Closing it stops the time.
@@ -21,6 +22,7 @@ struct TimerPanel: View {
             buttons
         }
         .padding(12)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .frame(width: 264)
         .motion(Motion.standard, value: clock.mode)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -70,10 +72,10 @@ struct TimerPanel: View {
             }
             .foregroundStyle(hasEnded ? Color.red : Color.primary)
             .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(hasEnded ? Text("Time is up") : Text("Time"))
+            .accessibilityValue(Text(clock.text(at: .now)))
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(hasEnded ? Text("Time is up") : Text("Time"))
-        .accessibilityValue(Text(clock.text(at: .now)))
     }
 
     private var presets: some View {
@@ -90,7 +92,7 @@ struct TimerPanel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text("\(minutes) minutes"))
+                .accessibilityLabel(Text(minutes == 1 ? "1 minute" : "\(minutes) minutes"))
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
@@ -141,6 +143,8 @@ struct TimerPanel: View {
         clock.pause(at: .now)
         hasEnded = true
         endings += 1
+        // The iPad cannot vibrate, so the end needs a sound.
+        AudioServicesPlayAlertSound(1005)
         AccessibilityNotification.Announcement("Time is up").post()
     }
 }

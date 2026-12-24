@@ -191,6 +191,7 @@ final class ZoomWindowState {
     func pencilBegan(writes: Bool) {
         isBusy = true
         advanceTask?.cancel()
+        if isAtEndOfPage { isAtEndOfPage = false }
         if !writes { reached = nil }
         view?.finishGlide()
     }

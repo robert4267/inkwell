@@ -7,6 +7,8 @@ public struct MergeReport: Sendable, Equatable {
     public var folders: Int
     /// Titles of notebooks that could not be read.
     public var problems: [String]
+    /// The file with the user's stickers, when the backup holds one.
+    public var stickers: Data?
 
     public init(notebooks: Int = 0, folders: Int = 0, problems: [String] = []) {
         self.notebooks = notebooks
@@ -258,11 +260,14 @@ public actor NotebookStore: LibraryStoring {
             }
             report.folders = added
         }
+        let inTrash = Self.foldersInTrash(try files.readFolders())
         for id in try other.notebooks() {
             // Lets a notebook be opened in between.
             await Task.yield()
             try Task.checkCancellation()
-            let info = try? other.readInfo(id)
+            var info = try? other.readInfo(id)
+            // Nobody would find it in a folder that was thrown away meanwhile.
+            if let folder = info?.folder, inTrash.contains(folder) { info?.folder = nil }
             do {
                 guard let info else { throw StorageError.damaged }
                 if try await add(info, from: other.notebook(id)) { report.notebooks += 1 }
@@ -274,6 +279,16 @@ public actor NotebookStore: LibraryStoring {
     }
 
     /// False when it is here already.
+    /// Those in the trash, and those inside them.
+    private static func foldersInTrash(_ all: [LibraryFolder]) -> Set<FolderID> {
+        var found = Set(all.filter { $0.trashed != nil }.map(\.id)), count = -1
+        while found.count != count {
+            count = found.count
+            for folder in all { if let parent = folder.parent, found.contains(parent) { found.insert(folder.id) } }
+        }
+        return found
+    }
+
     private func add(_ info: NotebookInfo, from source: NotebookFolder) async throws -> Bool {
         _ = try source.readOutline()
         guard files.notebook(info.id).exists else {
@@ -289,8 +304,10 @@ public actor NotebookStore: LibraryStoring {
             let isHere = try await settled(id) { [files] in (try? files.notebook(id).covers(source)) ?? false }
             if isHere { return false }
         }
+        // Locked since the backup was made means that nobody else should read it.
+        let isLocked = info.isLocked || (try? files.readInfo(info.id))?.isLocked == true
         try copy(source, as: NotebookInfo(title: title, cover: info.cover, folder: info.folder,
-                                          isFavorite: info.isFavorite, isLocked: info.isLocked, created: info.created,
+                                          isFavorite: info.isFavorite, isLocked: isLocked, created: info.created,
                                           edited: info.edited, trashed: info.trashed))
         return true
     }

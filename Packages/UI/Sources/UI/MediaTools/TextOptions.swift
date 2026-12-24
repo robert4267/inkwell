@@ -21,13 +21,17 @@ struct TextOptions: View {
         sizeStepper(style)
         MediaDivider()
         emphasis(model.currentLook)
-        alignmentMenu(style)
+        if !isShape { alignmentMenu(style) }
         listMenu
         MediaDivider()
         colorChoice(model.currentLook.color ?? style.color)
         MediaDivider()
         extras
     }
+
+    /// Shapes always centre their text.
+    private var isShape: Bool { if case .shape = model.textTarget?.content { true } else { false } }
+    private var isNote: Bool { if case .stickyNote = model.textTarget?.content { true } else { false } }
 
     private func fontMenu(_ style: TextStyle) -> some View {
         Menu {
@@ -119,10 +123,12 @@ struct TextOptions: View {
 
     @ViewBuilder
     private var extras: some View {
-        MediaButton(label: "Box style", symbol: "square.dashed") { stylesBox = true }
-            .popover(isPresented: $stylesBox) {
-                BoxStyleEditor(model: model).presentationCompactAdaptation(.popover)
-            }
+        if !isShape, !isNote {
+            MediaButton(label: "Box style", symbol: "square.dashed") { stylesBox = true }
+                .popover(isPresented: $stylesBox) {
+                    BoxStyleEditor(model: model).presentationCompactAdaptation(.popover)
+                }
+        }
         if model.tools.kind == .text {
             MediaButton(label: "Type across the page", symbol: "text.justify") { model.typeOnPage() }
         }
@@ -151,19 +157,19 @@ private struct BoxStyleEditor: View {
 
     var body: some View {
         let style = model.currentTextStyle
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Box style").font(.headline)
-            colorRow("Background", style.background) { color in model.changeTextStyle { $0.background = color } }
-            colorRow("Border", style.borderColor) { color in model.changeTextStyle { $0.borderColor = color } }
-            measures(style)
-            Toggle("Shadow", isOn: Binding(
-                get: { style.hasShadow }, set: { new in model.changeTextStyle { $0.hasShadow = new } }))
-                .frame(minHeight: 44)
-            Divider()
-            presets(style)
+        PopoverBody(width: 300) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Box style").font(.headline)
+                colorRow("Background", style.background) { color in model.changeTextStyle { $0.background = color } }
+                colorRow("Border", style.borderColor) { color in model.changeTextStyle { $0.borderColor = color } }
+                measures(style)
+                Toggle("Shadow", isOn: Binding(
+                    get: { style.hasShadow }, set: { new in model.changeTextStyle { $0.hasShadow = new } }))
+                    .frame(minHeight: 44)
+                Divider()
+                presets(style)
+            }
         }
-        .padding(16)
-        .frame(width: 300)
     }
 
     @ViewBuilder
@@ -229,6 +235,7 @@ private struct BoxStyleEditor: View {
             Button("Delete", systemImage: "trash", role: .destructive) { model.media.removePreset(preset) }
         }
         .accessibilityLabel("Preset")
+        .accessibilityValue("\(preset.fontFamily ?? "System"), \(TextSizes.label(preset.size)) pt")
     }
 }
 

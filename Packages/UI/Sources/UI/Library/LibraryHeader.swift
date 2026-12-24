@@ -143,7 +143,7 @@ struct LibraryHeader: View {
             let isAll = state.selection?.count == all.count
             state.selection = isAll ? LibraryPicks() : all.reduce(into: LibraryPicks()) { $0.add($1.picks) }
         }
-        .accessibilityLabel("Select all")
+        .accessibilityLabel(state.selection?.count == state.entries.count ? "Select none" : "Select all")
         LibraryTextButton(title: "Done", isBold: true) { state.selection = nil }
     }
 }

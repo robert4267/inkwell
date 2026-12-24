@@ -31,7 +31,7 @@ private struct RulerSurface: View {
                 // Not the stored thickness, which follows a pinch one step behind.
                 RulerDrawing(ruler: ruler.with(thickness: RulerEdge.bodyHeight / transform.zoom),
                              transform: transform, unit: unit)
-                FingerDragArea(surface: CanvasHostView.self, maximumFingers: 2, contains: contains, onDrag: drag)
+                FingerDragArea(surface: CanvasHostView.self, maximumFingers: 2, takesTaps: true, contains: contains, onDrag: drag)
                     .allowsHitTesting(false)
                 placedControls(in: visible(space.size))
             }
@@ -44,7 +44,7 @@ private struct RulerSurface: View {
             model.ruler = ruler.with(thickness: RulerEdge.bodyHeight / zoom)
         }
         .alert("Ruler angle", isPresented: $isTypingAngle) {
-            TextField("Degrees", text: $typedAngle).keyboardType(.numbersAndPunctuation)
+            TextField(RulerAngle.text(ruler.angle), text: $typedAngle).keyboardType(.numbersAndPunctuation)
             Button("Cancel", role: .cancel) {}
             Button("Set", action: setTypedAngle)
         }
@@ -93,7 +93,7 @@ private struct RulerSurface: View {
     private var controls: some View {
         HStack(spacing: 0) {
             Button {
-                typedAngle = RulerAngle.text(ruler.angle).replacingOccurrences(of: "°", with: "")
+                typedAngle = ""
                 isTypingAngle = true
             } label: {
                 label(Text(RulerAngle.text(ruler.angle)), width: 68)

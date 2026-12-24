@@ -68,10 +68,10 @@ private struct UndoPill: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { model.undo() } label: { PillIcon(icon: .undo) }
-                .disabled(!model.canUndo)
+                .disabled(model.tools.isReadOnly || (!model.canUndo && model.editingItem == nil))
                 .accessibilityLabel("Undo")
             Button { model.redo() } label: { PillIcon(icon: .redo) }
-                .disabled(!model.canRedo)
+                .disabled(model.tools.isReadOnly || !model.canRedo)
                 .accessibilityLabel("Redo")
         }
         .buttonStyle(ChromeButtonStyle())

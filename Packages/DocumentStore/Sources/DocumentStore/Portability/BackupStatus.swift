@@ -19,12 +19,13 @@ public struct BackupStatus: Sendable, Equatable {
 }
 
 enum BackupError: LocalizedError, Equatable {
-    case notABackup, tooNew, folderMissing
+    case notABackup, tooNew, folderMissing, ownFolder
 
     var errorDescription: String? {
         switch self {
         case .notABackup: "This file is not an Inkwell backup."
         case .tooNew: "This backup was made by a newer version of Inkwell. Update the app first."
+        case .ownFolder: "It is deleted together with Inkwell. Please choose another one."
         case .folderMissing: "The folder could not be found. Please choose it again."
         }
     }

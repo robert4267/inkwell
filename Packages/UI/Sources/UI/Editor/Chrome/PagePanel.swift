@@ -92,7 +92,7 @@ private struct DeletedCount: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 4)
             .frame(minWidth: 16, minHeight: 16)
-            .background(ChromeColor.accent, in: .capsule)
+            .background(Color(red: 0.122, green: 0.471, blue: 0.784), in: .capsule)
             .padding(3)
     }
 }
@@ -301,6 +301,7 @@ struct PageGrid: View {
             manager.toggle(id)
             return
         }
+        guard !manager.justStopped else { return }
         if let index = model.document.index(of: id) { model.goToPage(index) }
         didGo()
     }

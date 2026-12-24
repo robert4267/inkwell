@@ -156,7 +156,10 @@ final class TextEditingView: UIView, UITextViewDelegate {
     func update(draft new: PageItem?, camera: PageTransform) {
         guard !isFinished else { return }
         self.camera = camera
-        if let new, new.id == draft.id, new != draft { draft = fitted(new) }
+        if let new, new.id == draft.id, new != draft {
+            draft = fitted(new)
+            model.keepDraft(draft)
+        }
         applyStyle()
         place()
     }
@@ -169,6 +172,14 @@ final class TextEditingView: UIView, UITextViewDelegate {
 
     private func fitted(_ item: PageItem) -> PageItem { item.fittingText(minimumHeight: minimumHeight) }
 
+    /// A text box that grows over the lower edge of the page moves up. Text on the lines of the paper stays on them.
+    private func onPage(_ item: PageItem) -> PageItem {
+        let over = item.frame.maxY - model.page.size.height
+        guard case .text(let box) = item.content, box.style.lineHeight == nil, item.rotation == 0,
+              over > 0, item.frame.minY > 0 else { return item }
+        return item.with(frame: item.frame.offsetBy(dx: 0, dy: -min(item.frame.minY, over)))
+    }
+
     private func measure() {
         placement = TextLayout.placement(for: draft, onDarkPaper: paper.isDark)
         textArea = placement?.textFrame ?? .zero
@@ -179,7 +190,6 @@ final class TextEditingView: UIView, UITextViewDelegate {
         guard let placement, applied.map({ $0.style != placement.style || $0.color != placement.color
             || $0.spans != placement.spans || $0.isOnDark != placement.isOnDark }) ?? true else { return }
         applied = placement
-        chosen = nil
         let inset = placement.style.padding
         textView.textContainerInset = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         let storage = textView.textStorage, dressed = placement.attributedText
@@ -190,7 +200,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
             }
             storage.endEditing()
         }
-        dressTyping(as: runAtCaret)
+        dressTyping(as: typingRun)
         guard window != nil else { return }
         // SwiftUI is still updating here.
         Task { [weak self] in self?.report() }
@@ -307,11 +317,12 @@ final class TextEditingView: UIView, UITextViewDelegate {
             if !edits.isEmpty { perform(edits, selecting: TextLists.moved(textView.selectedRange, by: edits)) }
         }
         if textView.markedTextRange == nil { TextLayout.alignListItems(in: storage) }
-        draft = fitted(draft.withTextBox(TextBox(text: textView.text ?? "", style: box.style, link: box.link,
-                                                 spans: TextLayout.spans(in: storage, style: box.style))))
+        draft = onPage(fitted(draft.withTextBox(TextBox(text: textView.text ?? "", style: box.style, link: box.link,
+                                                        spans: TextLayout.spans(in: storage, style: box.style)))))
         applied = placement
         if storage.length == 0 { dressTyping(as: nil) }
         model.media.draft = draft
+        model.keepDraft(draft)
         report()
         place()
         revealCaret()

@@ -71,6 +71,8 @@ enum PenChoice: CaseIterable, Sendable {
 
 struct PenPill: View {
     let model: EditorModel
+    /// The quick colour whose popover is open. On the row, because its own dot can go away meanwhile.
+    @State private var openSlot: Int?
 
     var body: some View {
         let preset = model.tools.preset
@@ -90,7 +92,12 @@ struct PenPill: View {
             }
             PillDivider()
             // By slot, so that a swatch stays the same view while its colour changes.
-            ForEach(preset.colors.indices, id: \.self) { PenColorButton(model: model, slot: $0) }
+            HStack(spacing: 0) {
+                ForEach(preset.colors.indices, id: \.self) { PenColorButton(model: model, slot: $0, openSlot: $openSlot) }
+            }
+            .popover(isPresented: Binding(get: { openSlot != nil }, set: { if !$0 { openSlot = nil } })) {
+                ColorPopover(model: model, slot: openSlot)
+            }
             MoreColorsButton(model: model)
         }
         .motion(Motion.standard, value: model.tools.pen)
@@ -161,7 +168,7 @@ private struct WidthEditor: View {
     let model: EditorModel
     let slot: Int
     /// A preset can start out wider than the usual range.
-    private let range: ClosedRange<Double>
+    @State private var range: ClosedRange<Double>
     @State private var millimetres: Double
 
     init(model: EditorModel, slot: Int, width: Float) {
@@ -169,7 +176,8 @@ private struct WidthEditor: View {
         self.slot = slot
         let now = PenWidth.millimetres(width)
         let usual = PenWidth.range(for: model.tools.pen)
-        range = min(usual.lowerBound, now)...max(usual.upperBound, now)
+        // Kept while the slider is dragged, so that it does not shrink under the finger.
+        _range = State(initialValue: min(usual.lowerBound, now)...max(usual.upperBound, now))
         _millimetres = State(initialValue: now)
     }
 
@@ -194,7 +202,7 @@ private struct WidthEditor: View {
 private struct PenColorButton: View {
     let model: EditorModel
     let slot: Int
-    @State private var showsColors = false
+    @Binding var openSlot: Int?
 
     var body: some View {
         // The row can shrink while this view is still on its way out.
@@ -204,13 +212,12 @@ private struct PenColorButton: View {
     private func button(_ color: InkColor) -> some View {
         let isOn = model.tools.penStyle.color == color
         return Button {
-            if isOn { showsColors = true } else { model.send(.setPenColor(color)) }
+            if isOn { openSlot = slot } else { model.send(.setPenColor(color)) }
         } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn) }
             .buttonStyle(ChromeButtonStyle())
             .accessibilityLabel(color.chromeName)
             .accessibilityHint(isOn ? "Opens the colours" : "")
             .accessibilityAddTraits(isOn ? .isSelected : [])
-            .popover(isPresented: $showsColors) { ColorPopover(model: model, slot: slot) }
     }
 }
 

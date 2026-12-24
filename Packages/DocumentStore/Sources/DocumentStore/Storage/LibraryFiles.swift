@@ -21,7 +21,8 @@ struct LibraryFiles: Sendable {
     func prepare() throws {
         try SafeFile.createFolder(root)
         for name in try names() where name.hasPrefix(Self.buildingPrefix) || name.hasPrefix(Self.leavingPrefix) {
-            try FileManager.default.removeItem(at: root.appending(path: name))
+            // One that cannot go away must not close the library.
+            try? FileManager.default.removeItem(at: root.appending(path: name))
         }
     }
 

@@ -51,7 +51,7 @@ struct CropEditor: View {
     var body: some View {
         GeometryReader { space in
             let area = CGRect(origin: .zero, size: space.size)
-                .inset(by: UIEdgeInsets(top: MenuPlacement.top + 76, left: 32, bottom: 48, right: 32))
+                .inset(by: UIEdgeInsets(top: MenuPlacement.cropBarTop + 76, left: 32, bottom: 48, right: 32))
             let place = CropMath.fit(item.frame.size, in: area)
             ZStack {
                 Color.black.opacity(0.78)
@@ -67,7 +67,7 @@ struct CropEditor: View {
                     grabbed = nil
                     isDrawing = false
                 })
-            .overlay(alignment: .top) { bar.padding(.top, MenuPlacement.top) }
+            .overlay(alignment: .top) { bar.padding(.top, MenuPlacement.cropBarTop) }
         }
     }
 
@@ -95,11 +95,18 @@ struct CropEditor: View {
         .padding(.horizontal, 8)
     }
 
+    private static func area(of loop: [CGPoint]) -> CGFloat {
+        let next = loop.dropFirst() + loop.prefix(1)
+        return abs(zip(loop, next).reduce(CGFloat(0)) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }) / 2
+    }
+
     private var result: [CGPoint] {
         switch mode {
         case .rectangle: return CropMath.crop(for: box)
         case .freehand:
-            guard let bounds = CropMath.bounds(of: loop), bounds.width > 0.02, bounds.height > 0.02 else { return [] }
+            // Nothing drawn, or a line that encloses nothing, leaves the rectangle.
+            guard let bounds = CropMath.bounds(of: loop), bounds.width > 0.02, bounds.height > 0.02,
+                  Self.area(of: loop) > 0.001 else { return CropMath.crop(for: box) }
             return loop
         }
     }

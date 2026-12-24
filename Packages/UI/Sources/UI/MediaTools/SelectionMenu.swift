@@ -46,7 +46,9 @@ private struct MenuKey: Hashable {
 
 enum MenuPlacement {
     /// Taken by the option pill.
-    static let top: CGFloat = 72
+    /// Below the tool options, which can take a second row.
+    static let top: CGFloat = 132
+    static let cropBarTop: CGFloat = 72
     private static let gap: CGFloat = 16
     private static let edge: CGFloat = 8
 
@@ -146,7 +148,7 @@ struct SelectionMenu: View {
         } label: {
             MediaIcon(symbol: "ellipsis")
         }
-        .accessibilityLabel("More")
+        .accessibilityLabel("More for selection")
     }
 
     private func addToElements(_ collection: UUID) {

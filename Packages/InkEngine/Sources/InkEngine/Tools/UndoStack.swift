@@ -27,6 +27,8 @@ public struct UndoStack: Sendable {
     private var redoSteps: [Step] = []
     /// Edits of the group being recorded, nil outside a group.
     private var openGroup: [PageEdit]?
+    /// What could be redone before the group, in case the group is cancelled.
+    private var redoBeforeGroup: [Step] = []
 
     public init(byteLimit: Int = 32 << 20) {
         self.byteLimit = byteLimit
@@ -50,11 +52,22 @@ public struct UndoStack: Sendable {
     public mutating func beginGroup() {
         endGroup()
         openGroup = []
+        redoBeforeGroup = redoSteps
+    }
+
+    /// Forgets the open group, as if it never happened. Returns the edits that take it back, to apply in order.
+    public mutating func cancelGroup() -> [PageEdit] {
+        guard let edits = openGroup else { return [] }
+        openGroup = nil
+        redoSteps = redoBeforeGroup
+        redoBeforeGroup = []
+        return edits.reversed().map(\.inverse)
     }
 
     public mutating func endGroup() {
         if let edits = openGroup, !edits.isEmpty { push(edits) }
         openGroup = nil
+        redoBeforeGroup = []
     }
 
     /// Edits to apply in order. Empty when there is nothing to undo.

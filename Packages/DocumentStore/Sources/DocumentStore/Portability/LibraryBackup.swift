@@ -13,6 +13,7 @@ public actor LibraryBackup {
     private enum Key {
         static let isOff = "backup.isOff"
         static let last = "backup.last"
+        static let lastName = "backup.last.name"
         static let fingerprint = "backup.fingerprint"
         static let folder = "backup.outside.bookmark"
         static let folderName = "backup.outside.name"
@@ -30,12 +31,16 @@ public actor LibraryBackup {
     private let backups: URL
     private let defaults: UserDefaults
     private let temporary: URL
+    /// One more file that goes along. It is not part of the library itself.
+    private let stickers: URL?
+    private static let stickersName = "stickers.json"
     private var jobs = 0
     private var isRunningDaily = false
 
     /// `temporary` must not be shared with another `LibraryBackup`. What is found in it is deleted.
     public init(store: NotebookStore, backups: URL, defaults: UserDefaults,
-                temporary: URL = LibraryBackup.defaultTemporaryFolder) {
+                stickers: URL? = nil, temporary: URL = LibraryBackup.defaultTemporaryFolder) {
+        self.stickers = stickers
         self.store = store
         self.backups = backups
         self.defaults = defaults
@@ -66,7 +71,9 @@ public actor LibraryBackup {
         let library = work.appending(path: "library", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         try await BackupFile.unpack(file, into: library)
-        return try await store.merge(from: library)
+        var report = try await store.merge(from: library)
+        report.stickers = try? Data(contentsOf: library.appending(path: Self.stickersName, directoryHint: .notDirectory))
+        return report
     }
 
     // MARK: Daily
@@ -86,7 +93,7 @@ public actor LibraryBackup {
     private func makeDaily(_ name: String, now: Date) async throws {
         // Taken first, so that a change made meanwhile counts as new next time.
         let library = try await store.contents().library
-        let fingerprint = try Self.fingerprint(of: library)
+        let fingerprint = try self.fingerprint(of: library)
         guard hasChanged(library, fingerprint) else { return }
 
         let work = try startWork()
@@ -95,6 +102,7 @@ public actor LibraryBackup {
         try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: file, to: backups.appending(path: name, directoryHint: .notDirectory))
         defaults.set(now, forKey: Key.last)
+        defaults.set(name, forKey: Key.lastName)
         defaults.set(fingerprint, forKey: Key.fingerprint)
         // The new one stays even if the clock was wrong before and older files carry later dates.
         for old in dailyFiles().filter({ $0 != name }).dropLast(Self.kept - 1) {
@@ -108,12 +116,13 @@ public actor LibraryBackup {
         return library.notebooks.contains { $0.edited > last.addingTimeInterval(-Self.dateLag) }
     }
 
-    private static func fingerprint(of library: LibraryContents) throws -> Data {
+    private func fingerprint(of library: LibraryContents) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let folders = library.folders.sorted { $0.id.rawValue.uuidString < $1.id.rawValue.uuidString }
         let notebooks = library.notebooks.sorted { $0.id.rawValue.uuidString < $1.id.rawValue.uuidString }
-        return Data(SHA256.hash(data: try encoder.encode(folders) + encoder.encode(notebooks)))
+        return Data(SHA256.hash(data: try encoder.encode(folders) + encoder.encode(notebooks)
+            + (stickers.flatMap { try? Data(contentsOf: $0) } ?? Data())))
     }
 
     /// Names of the daily backups on this iPad, oldest first. Other files in the folder are left alone.
@@ -131,8 +140,15 @@ public actor LibraryBackup {
 
     // MARK: Outside folder
 
+    /// The last one made. A name from a time when the clock was wrong may be higher.
+    private var newestDaily: String? {
+        let names = dailyFiles()
+        guard let last = defaults.string(forKey: Key.lastName), names.contains(last) else { return names.last }
+        return last
+    }
+
     private func copyOutside() async throws {
-        guard let folder = defaults.data(forKey: Key.folder), let newest = dailyFiles().last,
+        guard let folder = defaults.data(forKey: Key.folder), let newest = newestDaily,
               defaults.string(forKey: Key.folderLast) != newest else { return }
         let file = backups.appending(path: newest, directoryHint: .notDirectory)
         let known = defaults.stringArray(forKey: Key.folderFiles) ?? []
@@ -159,6 +175,11 @@ public actor LibraryBackup {
                 defaults.removeObject(forKey: key)
             }
             return
+        }
+        func slashed(_ path: String) -> String { path.hasSuffix("/") ? path : path + "/" }
+        let own = slashed(URL.documentsDirectory.standardizedFileURL.path(percentEncoded: false))
+        guard !slashed(folder.standardizedFileURL.path(percentEncoded: false)).hasPrefix(own) else {
+            throw BackupError.ownFolder
         }
         let isOpen = folder.startAccessingSecurityScopedResource()
         defer { if isOpen { folder.stopAccessingSecurityScopedResource() } }
@@ -208,6 +229,10 @@ public actor LibraryBackup {
     private func write(in work: URL, date: Date) async throws -> URL {
         let library = work.appending(path: "library", directoryHint: .isDirectory)
         try await store.snapshot(to: library)
+        if let stickers, FileManager.default.fileExists(atPath: stickers.path(percentEncoded: false)) {
+            try FileManager.default.copyItem(at: stickers, to: library.appending(path: Self.stickersName,
+                                                                                 directoryHint: .notDirectory))
+        }
         try Task.checkCancellation()
         let contents = try await store.contents().library
         let manifest = BackupManifest(format: BackupManifest.currentFormat, date: date,

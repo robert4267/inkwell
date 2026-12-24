@@ -29,7 +29,8 @@ struct LibrarySearch: View {
                 Spacer(minLength: 0)
             }
         }
-        .onAppear { isTyping = true }
+        // Coming back to results, the keyboard would only cover them.
+        .onAppear { isTyping = !hasQuery }
     }
 
     private var field: some View {
@@ -111,10 +112,12 @@ struct LibraryTrash: View {
             .accessibilityLabel(entry.spoken(in: state.library))
             LibraryTextButton(title: "Restore") { state.restore(entry.picks) }
                 .accessibilityLabel("Restore \(entry.name)")
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
             LibraryTextButton(title: "Delete", color: .red) {
                 state.question = .delete(entry.picks, name: entry.name)
             }
             .accessibilityLabel("Delete \(entry.name) for good")
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
         .padding(.vertical, 8)
     }
