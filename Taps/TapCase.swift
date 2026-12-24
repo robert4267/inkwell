@@ -61,7 +61,6 @@ class TapCase: XCTestCase {
         field.tap()
         field.typeText(name)
         app.buttons["Create"].tap()
-        if !probe.waitForExistence(timeout: 3) { app.buttons["Open"].firstMatch.tap() }
         waitForEditor()
     }
 

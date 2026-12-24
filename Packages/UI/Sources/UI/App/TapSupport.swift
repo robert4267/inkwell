@@ -1,3 +1,17 @@
+import UIKit
+
+/// How long a message with an undo button stays.
+@MainActor
+enum MessageTime {
+    /// People who listen to the screen need longer, and so do the tests that press buttons.
+    static var isLong: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "probe") { return true }
+        #endif
+        return UIAccessibility.isVoiceOverRunning
+    }
+}
+
 #if DEBUG
 import CoreContracts
 import DocumentStore

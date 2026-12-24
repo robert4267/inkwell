@@ -288,7 +288,7 @@ private struct ToastView: View {
         .background(ChromeColor.darkIcon, in: .rect(cornerRadius: 12))
         .task {
             // Finding the button takes longer with VoiceOver.
-            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 20 : 5))
+            try? await Task.sleep(for: .seconds(MessageTime.isLong ? 20 : 5))
             if !Task.isCancelled { close() }
         }
     }

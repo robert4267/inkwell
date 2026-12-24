@@ -174,9 +174,9 @@ final class LibraryState {
 
     func createNotebook(title: String, cover: CoverDesign?, page: PageDocument) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = library.createNotebook(title: name.isEmpty ? "Untitled notebook" : name, cover: cover,
-                                        in: placeForNew, pages: [page])
-        say("Notebook created", LibraryToast.Action(title: "Open") { [weak self] in self?.open(id) })
+        // Ready to write in, as in GoodNotes.
+        open(library.createNotebook(title: name.isEmpty ? "Untitled notebook" : name, cover: cover,
+                                    in: placeForNew, pages: [page]))
     }
 
     func createQuickNote() {
