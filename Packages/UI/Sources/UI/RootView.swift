@@ -11,6 +11,9 @@ public struct RootView: View {
         switch editor {
         case .success(let model):
             EditorScreen(model: model, version: version)
+            #if DEBUG
+                .onAppear { EditorDemo.prepare(model) }
+            #endif
         case .failure(let error):
             ContentUnavailableView("Graphics unavailable", systemImage: "exclamationmark.triangle",
                                    description: Text("Build \(version). \(error.localizedDescription)"))

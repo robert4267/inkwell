@@ -98,7 +98,7 @@ final class EditorModel {
         self.document = document
         page = document.pages[0]
         renderer = try InkRenderer(shaper: shaper, mailbox: mailbox, counters: counters, backdrop: backdrop)
-        thumbnailer = try InkThumbnailer(shaper: shaper, backdrop: backdrop)
+        thumbnailer = InkThumbnailer(shaper: shaper, backdrop: backdrop)
         input = InputCoordinator(mailbox: mailbox, counters: counters)
         strokeEraser = StrokeEraser(shaper: shaper)
         input.delegate = self

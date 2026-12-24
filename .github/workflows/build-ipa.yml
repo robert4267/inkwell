@@ -43,17 +43,19 @@ jobs:
           mkdir -p /tmp/previews
           xcodebuild test -project Inkwell.xcodeproj -scheme Inkwell \
             -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=18.6' \
-            -derivedDataPath DerivedData -resultBundlePath Tests.xcresult \
+            -IDEBuildingContinueBuildingAfterErrors=YES -derivedDataPath DerivedData -resultBundlePath Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO | tee test.log
       - name: No compiler warnings in our code
         run: |
           if grep -E '(Packages|App)/.*warning:' test.log; then exit 1; fi
-      - name: Screenshot of the running app
+      - name: Screenshots of the running app
         run: |
           xcrun simctl install booted DerivedData/Build/Products/Debug-iphonesimulator/Inkwell.app
-          xcrun simctl launch booted app.inkwell.personal
-          sleep 6
-          xcrun simctl io booted screenshot /tmp/previews/app.png
+          for demo in writing items dark pages zoom typing; do
+            xcrun simctl launch --terminate-running-process booted app.inkwell.personal -demo $demo
+            sleep 5
+            xcrun simctl io booted screenshot /tmp/previews/app-$demo.png
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,7 +84,7 @@ jobs:
         run: |
           xcodebuild build -project Inkwell.xcodeproj -scheme Inkwell \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO \
+            -IDEBuildingContinueBuildingAfterErrors=YES -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION=${{ github.run_number }}
       - name: Package
         run: |
