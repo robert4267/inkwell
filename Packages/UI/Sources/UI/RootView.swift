@@ -105,6 +105,7 @@ extension LibraryModel {
     /// All windows of the app work on one library.
     static let shared: LibraryModel = {
         #if DEBUG
+        TapSupport.resetIfAsked()
         if EditorDemo.name != nil { return LibraryModel(store: MemoryLibrary()) }
         #endif
         return LibraryModel(store: NotebookStore.shared)

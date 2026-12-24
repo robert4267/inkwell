@@ -75,6 +75,9 @@ struct EditorScreen: View {
             .overlay { CanvasOverlays(model: model) }
             .overlay { RulerOverlay(model: model) }
             .overlay { ZoomFrameLayer(model: model) }
+            #if DEBUG
+            .overlay { TapProbe(model: model) }
+            #endif
             .clipped()
     }
 }

@@ -1,0 +1,98 @@
+name: Taps
+
+# Presses the buttons of the app on simulated iPads. `only` names test classes, separated by spaces, or stays empty for all.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Test classes
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: taps-${{ runner.os }}-${{ hashFiles('project.yml', 'Packages/**', 'App/**', 'Taps/**') }}
+          restore-keys: taps-${{ runner.os }}-
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Inkwell.xcodeproj -scheme Taps \
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+            -IDEBuildingContinueBuildingAfterErrors=YES -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO | tee build.log
+          tar czf products.tgz -C DerivedData/Build/Products .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: products
+          path: products.tgz
+          retention-days: 1
+      - name: Share the classes out
+        id: shards
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import glob, json, os, re
+          names = os.environ["ONLY"].split() or sorted(
+              m for f in glob.glob("Taps/*.swift") for m in re.findall(r"final class (\w+): TapCase", open(f).read()))
+          count = min(5, len(names))
+          print("shards=" + json.dumps([" ".join(names[i::count]) for i in range(count)]))
+          PY
+
+  taps:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        classes: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: products
+      - name: Start the simulator (the service is sometimes not ready yet)
+        run: |
+          mkdir -p Products /tmp/taps && tar xzf products.tgz -C Products
+          for i in 1 2 3 4 5 6; do
+            xcrun simctl boot 'iPad Air 11-inch (M3)' && break
+            sleep 10
+          done
+          xcrun simctl bootstatus 'iPad Air 11-inch (M3)'
+          # The on-screen keyboard, as on an iPad without a keyboard.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+      - name: Press
+        env:
+          TEST_RUNNER_INKWELL_PREVIEWS: /tmp/taps
+          CLASSES: ${{ matrix.classes }}
+        run: |
+          set -o pipefail
+          only=(); for c in $CLASSES; do only+=("-only-testing:InkwellTaps/$c"); done
+          xcodebuild test-without-building -xctestrun Products/*.xctestrun "${only[@]}" \
+            -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=18.6' \
+            -parallel-testing-enabled NO -resultBundlePath Taps.xcresult | tee /tmp/taps/log-${{ strategy.job-index }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: taps-${{ strategy.job-index }}
+          path: /tmp/taps
+          retention-days: 7

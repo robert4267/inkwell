@@ -1,0 +1,125 @@
+import XCTest
+
+/// What `TapProbe` in the app reports about the open page.
+struct AppState: Decodable {
+    let tool, pen, color, paper: String
+    let width, zoom, pageWidth, pageHeight: Double
+    let page, pages, strokes, items, selectedStrokes, selectedItems, bookmarks, deleted: Int
+    let kinds, tabs: [String]
+    let isEditingText, canUndo, canRedo, isDarkPaper: Bool
+    let pageFrame: [Double]
+}
+
+/// Presses the buttons of the running app. Every test starts the app anew, with nothing in it.
+@MainActor
+class TapCase: XCTestCase {
+    let app = XCUIApplication()
+    private var shots = 0
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() async throws {
+        if (testRun?.failureCount ?? 0) > 0 { shoot("failed") }
+        app.terminate()
+    }
+
+    // MARK: Starting
+
+    /// Opens the library with nothing in it.
+    func startEmpty(_ more: [String] = []) {
+        app.launchArguments = ["-reset", "YES", "-probe", "YES", "-finger", "YES",
+                               "-ApplePersistenceIgnoreState", "YES"] + more
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Documents"].waitForExistence(timeout: 20) || app.buttons["Documents"].exists)
+    }
+
+    /// Opens sample content, see `EditorDemo` and `LibraryDemo`. Nothing is saved then.
+    func startDemo(_ name: String, _ more: [String] = []) {
+        app.launchArguments = ["-demo", name, "-probe", "YES", "-finger", "YES"] + more
+        app.launch()
+        if !name.hasPrefix("library") { waitForEditor() }
+    }
+
+    /// Closes the app as a user would, with time to save, and opens it again with what was in it.
+    func restart() {
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.terminate()
+        app.launchArguments = ["-probe", "YES", "-finger", "YES"]
+        app.launch()
+    }
+
+    /// Makes a notebook from the empty library and opens it.
+    func startInNotebook(named name: String = "Taps") {
+        startEmpty()
+        app.buttons["New notebook"].firstMatch.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(name)
+        app.buttons["Create"].tap()
+        if !probe.waitForExistence(timeout: 3) { app.buttons["Open"].firstMatch.tap() }
+        waitForEditor()
+    }
+
+    // MARK: Looking
+
+    var probe: XCUIElement { app.descendants(matching: .any)["probe"].firstMatch }
+
+    func waitForEditor() { XCTAssertTrue(probe.waitForExistence(timeout: 20), "the editor opens") }
+
+    /// The state inside the app right now.
+    var state: AppState {
+        get throws { try JSONDecoder().decode(AppState.self, from: Data(probe.label.utf8)) }
+    }
+
+    /// Waits until the state is as expected, and fails when it does not get there.
+    func expect(_ what: String, within seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
+                _ condition: (AppState) -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if let state = try? state, condition(state) { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < end
+        XCTFail("\(what). The app says: \(probe.exists ? probe.label : "no page is open")", file: file, line: line)
+    }
+
+    /// Finds a button by its label, waits for it, and taps it.
+    func tap(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[label].firstMatch
+        guard button.waitForExistence(timeout: 5) else {
+            return XCTFail("there is no button \u{201C}\(label)\u{201D}", file: file, line: line)
+        }
+        XCTAssertTrue(button.isEnabled, "\u{201C}\(label)\u{201D} is off", file: file, line: line)
+        button.tap()
+    }
+
+    /// Everything on screen that can be read or pressed, for finding labels. Shows in the log.
+    func printScreen() { print(app.debugDescription) }
+
+    /// Saves a picture. It arrives with the results as `<class>-<test>-<number>-<name>.png`.
+    func shoot(_ name: String) {
+        shots += 1
+        guard let folder = ProcessInfo.processInfo.environment["INKWELL_PREVIEWS"] else { return }
+        let test = self.name.filter { $0.isLetter || $0.isNumber || $0 == " " }.replacingOccurrences(of: " ", with: "-")
+        let url = URL(filePath: folder).appending(path: "\(test)-\(shots)-\(name).png")
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: url)
+    }
+
+    // MARK: Drawing
+
+    /// A place on the open page, from 0,0 at its top left to 1,1 at its bottom right.
+    func onPage(_ x: Double, _ y: Double) -> XCUICoordinate {
+        let frame = (try? state.pageFrame) ?? [0, 0, 800, 1000]
+        return app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame[0] + x * frame[2], dy: frame[1] + y * frame[3]))
+    }
+
+    /// Draws a straight line on the page with a finger.
+    func draw(from start: (Double, Double), to end: (Double, Double)) {
+        onPage(start.0, start.1).press(forDuration: 0.05, thenDragTo: onPage(end.0, end.1))
+    }
+}

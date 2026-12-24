@@ -70,7 +70,25 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  # Presses the buttons of the running app on a simulated iPad. Never part of the app.
+  InkwellTaps:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Taps]
+    dependencies:
+      - target: Inkwell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Inkwell
 schemes:
+  Taps:
+    build:
+      targets:
+        Inkwell: all
+        InkwellTaps: [test]
+    test:
+      targets: [InkwellTaps]
   Inkwell:
     build:
       targets:
