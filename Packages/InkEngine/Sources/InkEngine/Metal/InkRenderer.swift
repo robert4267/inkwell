@@ -126,7 +126,9 @@ public actor InkRenderer: InkRendering {
         layer.device = gpu.device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
-        layer.maximumDrawableCount = 2
+        // With two, one is on screen and the other waits its turn there, so the next frame can
+        // miss a refresh and the rate halves.
+        layer.maximumDrawableCount = 3
         layer.presentsWithTransaction = false
         if pixelWidth > 0, pixelHeight > 0 {
             layer.drawableSize = CGSize(width: pixelWidth, height: pixelHeight)

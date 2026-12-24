@@ -225,6 +225,15 @@ final class InkRendererTests: XCTestCase {
         XCTAssertGreaterThan(shot.pixel(120, 200).distance(to: .white), 100)
     }
 
+    func testAreaAroundPageFollowsPaper() async throws {
+        let small = CGSize(width: 100, height: 100)
+        let dark = try await Rig().shoot(page([], paper: .dark, size: small))
+        XCTAssertLessThan(dark.pixel(390, 390).green, 30)
+        XCTAssertNotEqual(dark.pixel(390, 390), dark.pixel(100, 100))
+        let light = try await Rig().shoot(page([], size: small))
+        XCTAssertGreaterThan(light.pixel(390, 390).green, 200)
+    }
+
     func testLiveStrokeMatchesFinishedStroke() async throws {
         let wave = (0..<60).map { index -> (Float, Float) in
             (20 + Float(index) * 2.7, 100 + 50 * sin(Float(index) * 0.2))

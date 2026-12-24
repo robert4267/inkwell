@@ -132,7 +132,7 @@ final class InkGPU {
         if let upload, let first = batches.first {
             encodeCoverage(first, of: strokes, upload: upload, atlas: frameAtlas, commands: commands)
         }
-        guard var encoder = pass(on: target, clear: InkPalette.desk, commands: commands) else { return false }
+        guard var encoder = pass(on: target, clear: InkPalette.paper(paper).desk, commands: commands) else { return false }
         if !view.visible.isEmpty {
             var paperQuad = QuadUniforms(rect: view.visible.simd, params: InkPalette.paper(paper).color,
                                          target: view.target)

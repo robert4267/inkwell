@@ -48,9 +48,12 @@ enum InkPalette {
     struct Paper {
         let color: SIMD4<Float>
         let isDark: Bool
-    }
 
-    static let desk = SIMD4<Float>(0.91, 0.91, 0.93, 1)
+        /// The area around the page.
+        var desk: SIMD4<Float> {
+            isDark ? SIMD4(0.05, 0.05, 0.06, 1) : SIMD4(0.91, 0.91, 0.93, 1)
+        }
+    }
 
     static func paper(_ color: PaperColor) -> Paper {
         switch color {

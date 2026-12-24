@@ -74,7 +74,8 @@ public final class PerformanceHUDView: UIView {
 
     private func refresh() {
         let values = counters.read()
-        show(String(format: "%.0f", values.framesPerSecond), "fps", in: frameRate)
+        show(String(format: "%.0f", values.framesPerSecond),
+             ProcessInfo.processInfo.isLowPowerModeEnabled ? "fps, Low Power" : "fps", in: frameRate)
         show(String(format: "%.1f", values.gpuMilliseconds), "ms", in: gpuTime)
         show(String(format: "%.1f", Double(values.textureBytes) / 1_048_576), "MB", in: textureMemory)
         show(String(format: "%.0f", values.pencilHertz), "Hz", in: pencilRate)

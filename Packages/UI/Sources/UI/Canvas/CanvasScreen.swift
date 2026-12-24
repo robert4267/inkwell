@@ -18,6 +18,8 @@ struct CanvasScreen: View {
                 }
                 .ignoresSafeArea(edges: .bottom)
         }
+        .background(.background)
+        .preferredColorScheme(model.paper == .dark ? .dark : .light)
     }
 }
 
