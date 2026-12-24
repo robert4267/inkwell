@@ -89,15 +89,17 @@ public final class InputCoordinator: NSObject {
         let undo = fingerTap(fingers: 2, action: #selector(undoTapped))
         let redo = fingerTap(fingers: 3, action: #selector(redoTapped))
         let display = fingerTap(fingers: 4, taps: 2, action: #selector(performanceDisplayTapped))
+        let ghost = fingerTap(fingers: 4, taps: 3, action: #selector(ghostOverlayTapped))
         undo.require(toFail: redo)
         undo.require(toFail: display)
         redo.require(toFail: display)
+        display.require(toFail: ghost)
         let single = fingerTap(fingers: 1, action: #selector(fingerTapped(_:)))
         let double = fingerTap(fingers: 1, taps: 2, action: #selector(fingerDoubleTapped(_:)))
         single.require(toFail: double)
         singleTap = single
         doubleTap = double
-        for recognizer in [undo, redo, display, single, double] {
+        for recognizer in [undo, redo, display, ghost, single, double] {
             capture.addGestureRecognizer(recognizer)
         }
         updateFingerRole()
@@ -423,6 +425,8 @@ public final class InputCoordinator: NSObject {
     @objc private func performanceDisplayTapped() {
         delegate?.inkInput(didRequest: .togglePerformanceHUD)
     }
+
+    @objc private func ghostOverlayTapped() { delegate?.inkInput(didRequest: .toggleGhostOverlay) }
 
     @objc private func fingerTapped(_ recognizer: UITapGestureRecognizer) {
         delegate?.inkInput(didTapAt: transform.toPage(recognizer.location(in: captureView)))

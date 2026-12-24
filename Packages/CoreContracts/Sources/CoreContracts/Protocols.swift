@@ -55,6 +55,8 @@ public enum InkCommand: Equatable, Sendable {
     /// Squeeze. The point is in view space, nil when the pencil was out of hover range.
     case showPalette(at: CGPoint?)
     case togglePerformanceHUD
+    /// Shows a reference picture over the app to compare layouts.
+    case toggleGhostOverlay
 }
 
 public struct HoverPreview: Equatable, Sendable {
@@ -119,18 +121,26 @@ public struct EraserSettings: Equatable, Sendable {
         case stroke
     }
 
+    /// Which ink the eraser touches.
+    public enum Target: Sendable {
+        /// All ink. Tape is only removed as a whole stroke.
+        case everything
+        case highlighter
+        case tape
+    }
+
     public let mode: Mode
     /// Page points.
     public let radius: CGFloat
-    public let highlighterOnly: Bool
+    public let target: Target
     /// Return to the previous tool after one erase.
     public let autoDeselect: Bool
 
     public init(mode: Mode = .standard, radius: CGFloat = 8,
-                highlighterOnly: Bool = false, autoDeselect: Bool = false) {
+                target: Target = .everything, autoDeselect: Bool = false) {
         self.mode = mode
         self.radius = radius
-        self.highlighterOnly = highlighterOnly
+        self.target = target
         self.autoDeselect = autoDeselect
     }
 }

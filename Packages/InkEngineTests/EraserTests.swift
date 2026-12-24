@@ -50,8 +50,8 @@ final class EraserTests: XCTestCase {
     }
 
     private func settings(_ mode: EraserSettings.Mode = .precision, radius: CGFloat = 8,
-                          highlighterOnly: Bool = false) -> EraserSettings {
-        EraserSettings(mode: mode, radius: radius, highlighterOnly: highlighterOnly)
+                          target: EraserSettings.Target = .everything) -> EraserSettings {
+        EraserSettings(mode: mode, radius: radius, target: target)
     }
 
     private func pieces(_ edit: PageEdit) -> [Stroke] { edit.insertions.map(\.stroke) }
@@ -122,7 +122,7 @@ final class EraserTests: XCTestCase {
         let ink = line(), highlight = line(tool: .highlighter, width: 12)
         for mode in [EraserSettings.Mode.precision, .standard, .stroke] {
             let edit = eraser.erase(page([ink, highlight]), along: [CGPoint(x: 50, y: 50)],
-                                    settings: settings(mode, highlighterOnly: true))
+                                    settings: settings(mode, target: .highlighter))
             XCTAssertEqual(edit.removals.map(\.stroke.id), [highlight.id])
         }
     }

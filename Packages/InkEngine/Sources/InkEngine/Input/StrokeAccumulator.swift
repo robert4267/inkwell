@@ -18,7 +18,7 @@ struct StrokeAccumulator: Sendable {
     }
 
     let id: StrokeID
-    let style: InkStyle
+    private(set) var style: InkStyle
     private(set) var committed: [StrokePoint] = []
     private(set) var pending: [Sample] = []
     private(set) var predicted: [StrokePoint] = []
@@ -76,6 +76,7 @@ struct StrokeAccumulator: Sendable {
     /// samples no longer find anything to correct.
     mutating func replace(with points: [StrokePoint]) {
         generation += 1
+        style = ShapeRecognizer.style(for: style)
         committed = points
         pending.removeAll()
         predicted.removeAll()

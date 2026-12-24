@@ -43,7 +43,11 @@ public struct StrokeEraser: StrokeErasing {
     }
 
     private static func canErase(_ tool: InkTool, _ settings: EraserSettings) -> Bool {
-        if settings.highlighterOnly { return tool == .highlighter }
+        switch settings.target {
+        case .highlighter: return tool == .highlighter
+        case .tape: return tool == .tape
+        case .everything: break
+        }
         return tool != .tape || settings.mode == .stroke
     }
 
