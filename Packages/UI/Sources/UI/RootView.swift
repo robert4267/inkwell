@@ -13,6 +13,7 @@ public struct RootView: View {
             EditorScreen(model: model, version: version)
             #if DEBUG
                 .onAppear { EditorDemo.prepare(model) }
+                .overlay { EditorDemo.part(model) }
             #endif
         case .failure(let error):
             ContentUnavailableView("Graphics unavailable", systemImage: "exclamationmark.triangle",

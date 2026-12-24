@@ -2,6 +2,7 @@
 import CoreContracts
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 /// Fills the editor for the automatic screenshots: `simctl launch booted <app> -demo writing`.
 @MainActor
@@ -39,8 +40,35 @@ enum EditorDemo {
                                       """, spans: [TextSpan(start: 0, length: 5, isBold: true, isItalic: false,
                                                             isUnderlined: true, color: ToolState.inkColors[1])]))),
                          editsText: true)
-        case "menu": model.pageMenu = CGPoint(x: 250, y: 420)
+        case "menu":
+            // The menu closes when the page moves, as it does during launch. The page number fades after each turn.
+            model.addPage()
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                for turn in 0..<12 {
+                    model.goToPage(turn % 2)
+                    try? await Task.sleep(for: .milliseconds(700))
+                    model.pageMenu = CGPoint(x: 250, y: 420)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        case "tape": model.send(.selectPen(.tape))
         default: break
+        }
+    }
+
+    /// Sheets and popovers, which the screenshots cannot open by themselves.
+    @ViewBuilder
+    static func part(_ model: EditorModel) -> some View {
+        switch UserDefaults.standard.string(forKey: "demo") {
+        case "papers": TemplateSheet(model: model, purpose: .change).background(.background)
+        case "tape":
+            VStack(spacing: 24) {
+                PenSettings(model: model, title: "Tape")
+                ColorPopover(model: model, slot: 1)
+            }
+            .background(.regularMaterial)
+        default: EmptyView()
         }
     }
 
