@@ -99,7 +99,9 @@ final class ItemDrawingTests: XCTestCase {
         for family in [nil, "Georgia", "Arial", "Courier New"] {
             for (bold, italic) in [(false, false), (true, true)] {
                 for size in [CGFloat(11), 16, 27] {
-                    let style = TextStyle(fontFamily: family, size: size, isBold: bold, isItalic: italic)
+                    // The largest size also gets the uneven spacing of ruled paper.
+                    let style = TextStyle(fontFamily: family, size: size, isBold: bold, isItalic: italic,
+                                          lineHeight: size == 27 ? 38.4 : nil)
                     let width: CGFloat = 230
                     let attributed = TextLayout.attributedString(string, style: style, color: .black)
                     let expected = TextLayout.lines(of: attributed, width: width - style.padding * 2)
@@ -109,6 +111,7 @@ final class ItemDrawingTests: XCTestCase {
                     view.textContainerInset = UIEdgeInsets(top: style.padding, left: style.padding,
                                                            bottom: style.padding, right: style.padding)
                     view.textContainer.lineFragmentPadding = 0
+                    view.layoutManager.usesFontLeading = false
                     view.attributedText = attributed
                     view.frame = CGRect(x: 0, y: 0, width: width,
                                         height: TextLayout.height(of: string, style: style, width: width))

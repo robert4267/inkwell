@@ -1,0 +1,236 @@
+import CoreContracts
+import SwiftUI
+
+/// Font, size, emphasis, alignment, colour, box style, page typing and links.
+struct TextOptions: View {
+    let model: EditorModel
+    @State private var stylesBox = false
+    @State private var editsLink = false
+
+    private static let families = ["Avenir Next", "Baskerville", "Futura", "Georgia", "Helvetica Neue", "Palatino",
+                                   "Times New Roman", "American Typewriter", "Courier New", "Menlo", "Bradley Hand",
+                                   "Chalkboard SE", "Marker Felt", "Noteworthy", "Snell Roundhand"]
+        .filter { !UIFont.fontNames(forFamilyName: $0).isEmpty }
+
+    private static let colors: [InkColor] = Array(ToolState.inkColors.prefix(3))
+
+    var body: some View {
+        let style = model.currentTextStyle
+        fontMenu(style)
+        sizeStepper(style)
+        MediaDivider()
+        emphasis(style)
+        alignmentMenu(style)
+        MediaDivider()
+        colorChoice(style)
+        MediaDivider()
+        extras
+    }
+
+    private func fontMenu(_ style: TextStyle) -> some View {
+        Menu {
+            Picker("Font", selection: Binding(
+                get: { style.fontFamily }, set: { family in model.changeTextStyle { $0.fontFamily = family } })) {
+                    Text("System").tag(String?.none)
+                    ForEach(Self.families, id: \.self) { Text($0).tag(String?.some($0)) }
+                }
+        } label: {
+            MediaTextLabel(text: style.fontFamily ?? "System")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Font")
+        .accessibilityValue(style.fontFamily ?? "System")
+    }
+
+    private func sizeStepper(_ style: TextStyle) -> some View {
+        HStack(spacing: 0) {
+            MediaButton(label: "Smaller", symbol: "minus") {
+                model.changeTextStyle { $0.size = TextSizes.smaller($0.size) }
+            }
+            Text("\(TextSizes.label(style.size)) pt")
+                .font(.system(size: 15).monospacedDigit())
+                .frame(minWidth: 46)
+            MediaButton(label: "Larger", symbol: "plus") {
+                model.changeTextStyle { $0.size = TextSizes.larger($0.size) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func emphasis(_ style: TextStyle) -> some View {
+        MediaButton(label: "Bold", symbol: "bold", isOn: style.isBold) { model.changeTextStyle { $0.isBold.toggle() } }
+        MediaButton(label: "Italic", symbol: "italic", isOn: style.isItalic) {
+            model.changeTextStyle { $0.isItalic.toggle() }
+        }
+        MediaButton(label: "Underline", symbol: "underline", isOn: style.isUnderlined) {
+            model.changeTextStyle { $0.isUnderlined.toggle() }
+        }
+    }
+
+    private func alignmentMenu(_ style: TextStyle) -> some View {
+        Menu {
+            Picker("Alignment", selection: Binding(
+                get: { style.alignment }, set: { new in model.changeTextStyle { $0.alignment = new } })) {
+                    Label("Left", systemImage: "text.alignleft").tag(TextStyle.Alignment.leading)
+                    Label("Centre", systemImage: "text.aligncenter").tag(TextStyle.Alignment.center)
+                    Label("Right", systemImage: "text.alignright").tag(TextStyle.Alignment.trailing)
+                }
+        } label: {
+            MediaIcon(symbol: symbol(for: style.alignment))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Alignment")
+    }
+
+    private func symbol(for alignment: TextStyle.Alignment) -> String {
+        switch alignment {
+        case .leading: "text.alignleft"
+        case .center: "text.aligncenter"
+        case .trailing: "text.alignright"
+        }
+    }
+
+    @ViewBuilder
+    private func colorChoice(_ style: TextStyle) -> some View {
+        MediaColorRow(colors: Self.colors, current: style.color) { color in
+            model.changeTextStyle { $0.color = color }
+        }
+        MediaColorButton(label: "Text colour", color: style.color) { color in
+            if let color { model.changeTextStyle { $0.color = color } }
+        }
+    }
+
+    @ViewBuilder
+    private var extras: some View {
+        Button { stylesBox = true } label: { MediaTextLabel(text: "Box style") }
+            .buttonStyle(.plain)
+            .popover(isPresented: $stylesBox) {
+                BoxStyleEditor(model: model).presentationCompactAdaptation(.popover)
+            }
+        if model.tools.kind == .text {
+            MediaButton(label: "Type across the page", symbol: "text.justify") { model.typeOnPage() }
+        }
+        MediaButton(label: "Link", symbol: "link", isOn: model.textTarget?.textBox?.link != nil) { editsLink = true }
+            .disabled(model.textTarget == nil)
+            .opacity(model.textTarget == nil ? 0.35 : 1)
+            .popover(isPresented: $editsLink) {
+                LinkEditor(model: model).presentationCompactAdaptation(.popover)
+            }
+        if model.tools.kind == .text { MediaPasteButton(model: model) }
+    }
+}
+
+enum TextSizes {
+    private static let steps: [CGFloat] = [6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 80, 96, 120]
+
+    static func larger(_ size: CGFloat) -> CGFloat { steps.first { $0 > size + 0.01 } ?? size }
+    static func smaller(_ size: CGFloat) -> CGFloat { steps.last { $0 < size - 0.01 } ?? size }
+    static func label(_ size: CGFloat) -> String {
+        Double(size).formatted(.number.precision(.fractionLength(0...1)))
+    }
+}
+
+private struct BoxStyleEditor: View {
+    let model: EditorModel
+
+    var body: some View {
+        let style = model.currentTextStyle
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Box style").font(.headline)
+            colorRow("Background", style.background) { color in model.changeTextStyle { $0.background = color } }
+            colorRow("Border", style.borderColor) { color in model.changeTextStyle { $0.borderColor = color } }
+            measures(style)
+            Toggle("Shadow", isOn: Binding(
+                get: { style.hasShadow }, set: { new in model.changeTextStyle { $0.hasShadow = new } }))
+                .frame(minHeight: 44)
+            Divider()
+            presets(style)
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+
+    @ViewBuilder
+    private func measures(_ style: TextStyle) -> some View {
+        stepper("Border width", style.borderWidth, 0.5...8, step: 0.5) { new in
+            model.changeTextStyle { $0.borderWidth = new }
+        }
+        stepper("Corner radius", style.cornerRadius, 0...40, step: 2) { new in
+            model.changeTextStyle { $0.cornerRadius = new }
+        }
+        stepper("Padding", style.padding, 0...40, step: 2) { new in
+            model.changeTextStyle { $0.padding = new }
+        }
+    }
+
+    private func colorRow(_ title: String, _ color: InkColor?, choose: @escaping (InkColor?) -> Void) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            MediaColorButton(label: title, color: color, allowsNone: true, choose: choose)
+        }
+    }
+
+    private func stepper(_ title: String, _ value: CGFloat, _ range: ClosedRange<CGFloat>, step: CGFloat,
+                         change: @escaping (CGFloat) -> Void) -> some View {
+        Stepper {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(TextSizes.label(value)).foregroundStyle(.secondary).monospacedDigit()
+            }
+        } onIncrement: {
+            change(min(value + step, range.upperBound))
+        } onDecrement: {
+            change(max(value - step, range.lowerBound))
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func presets(_ style: TextStyle) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Presets").font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Button("Save current") { model.media.savePreset(style) }.frame(minHeight: 44)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.media.textPresets, id: \.self) { presetButton($0) }
+                }
+            }
+        }
+    }
+
+    private func presetButton(_ preset: TextStyle) -> some View {
+        Button {
+            model.changeTextStyle { $0 = preset }
+        } label: {
+            PresetSample(style: preset)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Delete", systemImage: "trash", role: .destructive) { model.media.removePreset(preset) }
+        }
+        .accessibilityLabel("Preset")
+    }
+}
+
+private struct PresetSample: View {
+    let style: TextStyle
+
+    var body: some View {
+        PictureThumbnail(picture: ItemPicture(items: [
+            PageItem(frame: CGRect(x: 0, y: 0, width: 64, height: 44), content: .text(sample)),
+        ]))
+        .frame(width: 64, height: 52)
+    }
+
+    private var sample: TextBox {
+        var small = style
+        small.size = 18
+        small.padding = 9
+        small.alignment = .center
+        return TextBox(text: "Aa", style: small)
+    }
+}

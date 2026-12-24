@@ -67,12 +67,15 @@ public struct TextStyle: Hashable, Sendable, Codable {
     public var cornerRadius: CGFloat
     public var padding: CGFloat
     public var hasShadow: Bool
+    /// Distance between baselines, for text that follows printed lines. Nil fits the font,
+    /// and a font too big for it wins.
+    public var lineHeight: CGFloat?
 
     public init(fontFamily: String? = nil, size: CGFloat = 16, isBold: Bool = false,
                 isItalic: Bool = false, isUnderlined: Bool = false, color: InkColor = .black,
                 alignment: Alignment = .leading, background: InkColor? = nil,
                 borderColor: InkColor? = nil, borderWidth: CGFloat = 1, cornerRadius: CGFloat = 0,
-                padding: CGFloat = 6, hasShadow: Bool = false) {
+                padding: CGFloat = 6, hasShadow: Bool = false, lineHeight: CGFloat? = nil) {
         self.fontFamily = fontFamily
         self.size = size
         self.isBold = isBold
@@ -86,6 +89,7 @@ public struct TextStyle: Hashable, Sendable, Codable {
         self.cornerRadius = cornerRadius
         self.padding = padding
         self.hasShadow = hasShadow
+        self.lineHeight = lineHeight
     }
 }
 

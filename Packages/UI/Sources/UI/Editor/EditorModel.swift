@@ -49,6 +49,7 @@ final class EditorModel {
 
     var ruler: RulerEdge? { didSet { syncInput() } }
     var showsZoomWindow = false
+    var showsTimer = false
     var showsPagePanel = false
     var showsPerformance = false
     var showsGhostOverlay = false
@@ -59,6 +60,10 @@ final class EditorModel {
 
     @ObservationIgnored let camera = CanvasCamera()
     @ObservationIgnored let trace = CanvasTrace()
+    @ObservationIgnored let zoomWindow = ZoomWindowState()
+    @ObservationIgnored let media = MediaSession()
+    /// Bottom of the canvas covered by the keyboard while typing on the page.
+    var keyboardInset: CGFloat = 0
     @ObservationIgnored let counters = PerformanceCounters()
     @ObservationIgnored let mailbox = LiveInkMailbox()
     @ObservationIgnored let shaper = StrokeShaper()
@@ -271,7 +276,10 @@ final class EditorModel {
     private func syncHidden() {
         var hidden: Set<ItemID> = []
         if let editingItem { hidden.insert(editingItem) }
-        if isTransformingSelection, let selection { hidden.formUnion(selection.items) }
+        if isTransformingSelection, let selection {
+            hidden.formUnion(selection.items)
+            hidden.formUnion(SelectionPreview.followers(of: Set(selection.items), in: page))
+        }
         everyRenderer { $0.enqueueHidden(hidden) }
     }
 
@@ -646,8 +654,11 @@ extension EditorModel: InkInputDelegate {
             if let link = tester.link(at: point, tolerance: tolerance) { follow(link) }
             return
         }
-        finishEditing()
+        let wasEditing = editingItem != nil
         let item = tester.item(at: point, tolerance: tolerance)
+        finishEditing()
+        // The first tap beside a text box only ends typing.
+        if wasEditing, item == nil { return }
         switch tools.active {
         case .pointer: tapPointer(item, at: point)
         case .lasso: if let item { select(items: [item]) } else { clearSelection() }

@@ -28,6 +28,7 @@ public struct TextPlacement: Sendable {
 ///   transform plus a higher `contentScaleFactor`, never with a larger font.
 /// - `frame` = `TextPlacement.textFrame`, `isScrollEnabled` = false.
 /// - `textContainerInset` = `style.padding` on all four sides, `textContainer.lineFragmentPadding` = 0.
+/// - `layoutManager.usesFontLeading` = false, because the line height already includes it.
 /// - `attributedText` = `attributedString(_:style:color:)`, `typingAttributes` = `attributes(for:color:)`.
 /// - `adjustsFontForContentSizeCategory` = false.
 public enum TextLayout {
@@ -93,8 +94,10 @@ public enum TextLayout {
         return UIFont(descriptor: font.fontDescriptor.withMatrix(slant), size: size)
     }
 
-    /// The same for every line, also with emoji or other fallback fonts, in whole points.
-    public static func lineHeight(for style: TextStyle) -> CGFloat { lineHeight(of: font(for: style)) }
+    /// The same for every line, also with emoji or other fallback fonts. Whole points unless the style sets it.
+    public static func lineHeight(for style: TextStyle) -> CGFloat {
+        max(style.lineHeight ?? 0, lineHeight(of: font(for: style)))
+    }
 
     private static func lineHeight(of font: UIFont) -> CGFloat {
         (font.ascender - font.descender + max(0, font.leading)).rounded(.up)
@@ -103,7 +106,7 @@ public enum TextLayout {
     public static func attributes(for style: TextStyle, color: InkColor) -> [NSAttributedString.Key: Any] {
         let font = Self.font(for: style)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = lineHeight(of: font)
+        paragraph.minimumLineHeight = lineHeight(for: style)
         paragraph.maximumLineHeight = paragraph.minimumLineHeight
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.alignment = switch style.alignment {
@@ -173,7 +176,7 @@ public enum TextLayout {
         let style = placement.style, frame = placement.frame
         let string = attributedString(placement.text, style: style, color: color)
         let font = Self.font(for: style)
-        let lineHeight = Self.lineHeight(of: font)
+        let lineHeight = Self.lineHeight(for: style)
         let width = max(1, frame.width - style.padding * 2)
         let lines = Self.lines(of: string, width: width)
         let height = CGFloat(lines.count) * lineHeight + style.padding * 2
