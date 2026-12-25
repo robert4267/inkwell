@@ -173,7 +173,8 @@ final class TapsPens: TapCase {
         let count = quickColors().count
         let orange = try state.color
         XCTAssertTrue(quickColors().last?.isSelected == true, "the new colour is added at the end and used")
-        press(presets[7])
+        // The row of tools moved, and the colours with it.
+        press(presetColors()[7])
         pause()
         XCTAssertEqual(quickColors().count, count, "the same colour twice is added once")
         tap("History")
@@ -258,6 +259,8 @@ final class TapsPens: TapCase {
         pause()
         pause()
         XCTAssertTrue(app.staticTexts["Quick colours"].exists, "the colours stay open")
+        XCTAssertEqual(quickColors().count, 2)
+        closeColours()
         XCTAssertEqual(pillColors().count, 2)
     }
 
@@ -274,8 +277,12 @@ final class TapsPens: TapCase {
         XCTAssertFalse(app.staticTexts["Enter six digits from 0 to F."].exists)
         XCTAssertEqual(quickColors().count, 4, "nothing is added without asking")
 
+        pause()
         guard let black = quickColors().first else { return XCTFail("no quick colours") }
         press(black)
+        pause()
+        shoot("black")
+        print("BLACK \(black) \(quickColors())")
         expect("black is used") { self.isColor($0, 0, 0, 0) }
         tap("Use")
         expect("Use works again with the same value") { self.isColor($0, 1, 0, 0) }
@@ -283,6 +290,22 @@ final class TapsPens: TapCase {
         tap("History")
         XCTAssertFalse(app.staticTexts["Colours you pick appear here."].waitForExistence(timeout: 1),
                        "an own colour that was used is in the history")
+    }
+
+    func testQuickColourInThePopover() throws {
+        startInNotebook()
+        tap("More colours")
+        XCTAssertTrue(app.staticTexts["Quick colours"].waitForExistence(timeout: 5))
+        let first = try state.color
+        for index in [1, 2, 0] {
+            let row = quickColors()
+            guard row.count == 4 else { return XCTFail("\(row.count) quick colours") }
+            press(row[index])
+            pause()
+            pause()
+            XCTAssertTrue(quickColors()[index].isSelected, "number \(index + 1) is used")
+        }
+        XCTAssertEqual(try state.color, first)
     }
 
     func testAddingATypedColour() throws {
@@ -296,7 +319,10 @@ final class TapsPens: TapCase {
         XCTAssertTrue(wheel.exists, "the system picker has a name")
         guard wheel.exists else { return }
         wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["Spectrum"].waitForExistence(timeout: 8), "the system picker opens")
+        if !app.buttons["Spectrum"].waitForExistence(timeout: 25) {
+            wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(app.buttons["Spectrum"].waitForExistence(timeout: 25), "the system picker opens")
         shoot("system-picker")
     }
 
@@ -318,7 +344,9 @@ final class TapsPens: TapCase {
         shoot("turned")
         if app.sliders["Stabilisation"].exists { closePopover(showing: app.sliders["Stabilisation"]) }
         XCTAssertTrue(app.windows.firstMatch.frame.contains(pen.frame), "the pill is still in view")
-        XCTAssertTrue(pen.isHittable)
+        // Pressed for real, because the simulator can call a button out of reach after turning.
+        point(CGPoint(x: pen.frame.midX, y: pen.frame.midY)).tap()
+        expect("the pill still works after turning") { $0.pen == "ballPen" }
         tap("More")
         tap("Put tool options back")
         pause()

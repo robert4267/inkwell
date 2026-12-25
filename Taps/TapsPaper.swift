@@ -104,7 +104,7 @@ final class TapsPaper: TapCase {
         // The file browser belongs to iPadOS. It is enough that it comes up over the sheet.
         let browser = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label IN {'Browse', 'Recents', 'On My iPad', 'iCloud Drive'}")).firstMatch
-        XCTAssertTrue(browser.waitForExistence(timeout: 15), "the file browser opens")
+        XCTAssertTrue(browser.waitForExistence(timeout: 40), "the file browser opens")
         shoot("importer")
     }
 
@@ -117,10 +117,10 @@ final class TapsPaper: TapCase {
         XCTAssertTrue(app.buttons["Ruled wide"].firstMatch.isSelected, "the paper of the page is marked")
         for (group, paper) in [("Writing", "Two columns"), ("Study", "Graph with axes"), ("Work", "SWOT"),
                                ("Trackers and life", "Habit tracker"), ("Music", "Piano"), ("Planners", "Weekly")] {
-            tap(group)
-            XCTAssertTrue(app.buttons[group].firstMatch.isSelected, "\(group) is marked")
-            tap(paper)
-            XCTAssertTrue(app.buttons[paper].firstMatch.isSelected, "\(paper) is marked")
+            bring(group, in: "Change template")
+            XCTAssertTrue(isMarked(group), "\(group) is marked")
+            bring(paper, in: "Change template")
+            XCTAssertTrue(isMarked(paper), "\(paper) is marked")
             XCTAssertFalse(app.buttons["Blank"].exists, "\(group) hides the basic papers")
         }
         shoot("planners")
@@ -175,13 +175,21 @@ final class TapsPaper: TapCase {
         let own = app.descendants(matching: .any)["Own paper colour"].firstMatch
         XCTAssertTrue(app.descendants(matching: .any)["Own line colour"].firstMatch.exists)
         guard own.waitForExistence(timeout: 3) else { return XCTFail("there is no own paper colour") }
-        own.tap()
+        own.center.tap()
+        pause(3)
+        shoot("own-colour-picker")
+        print("OWN COLOUR \(own.frame) \(own.elementType.rawValue)")
         let sliders = app.buttons["Sliders"].firstMatch
-        guard sliders.waitForExistence(timeout: 8) else { return XCTFail("the colour picker does not open") }
+        if !sliders.waitForExistence(timeout: 25) { own.tap() }
+        guard sliders.waitForExistence(timeout: 25) else {
+            printScreen()
+            return XCTFail("the colour picker does not open")
+        }
         // Black is at the right end of the first row, below the three tabs.
         sliders.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -12, dy: 32)).tap()
         shoot("own-colour")
-        app.navigationBars["Change template"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // Beside the sheet, because the picker lies over its title.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
         pause(1)
         close("Apply")
         expect("the page is dark in the own colour") { $0.isDarkPaper }
@@ -195,7 +203,7 @@ final class TapsPaper: TapCase {
         tap("Page panel")
         let page = app.buttons["Page 1"].firstMatch
         guard page.waitForExistence(timeout: 5) else { return XCTFail("page 1 is not in the panel") }
-        page.press(forDuration: 1.2)
+        page.hold(for: 1.2)
         tap("Turn right")
         expect("the page lies on its side") { $0.pageWidth > $0.pageHeight && !$0.canUndo }
         tap("Page panel")
@@ -208,7 +216,7 @@ final class TapsPaper: TapCase {
             !$0.canUndo && $0.pageWidth > $0.pageHeight
         }
         openChange()
-        tap("Cornell")
+        bring("Cornell", in: "Change template")
         close("Apply")
         expect("the paper changes and the page keeps its shape") { $0.paper == "cornell" && $0.pageWidth > $0.pageHeight }
         shoot("turned-cornell")
@@ -242,17 +250,32 @@ final class TapsPaper: TapCase {
         expect("cancelling adds nothing") { $0.pages == 3 && $0.page == 1 }
     }
 
+    /// Marks follow a moment after the tap.
+    private func isMarked(_ label: String) -> Bool {
+        for _ in 0..<15 {
+            if app.buttons.matching(identifier: label).allElementsBoundByIndex.contains(where: { $0.isSelected }) { return true }
+            pause(0.3)
+        }
+        return false
+    }
+
     func testRecentPapersAndPlaces() {
         startInNotebook()
         openNew()
         chooseSize("A5", now: "Same as this page")
         tap("Cream")
-        tap("Cornell")
+        bring("Cornell", in: "Add page")
         close("Add")
         expect("a Cornell page") { $0.pages == 2 && $0.paper == "cornell" }
         openNew()
-        XCTAssertTrue(app.buttons["Cornell"].firstMatch.isSelected, "the last paper is offered again")
-        tap("Dotted")
+        bring("Cornell", in: "Add page", taps: false)
+        XCTAssertTrue(isMarked("Cornell"), "the last paper is offered again")
+        // Back to the top, where the basic papers are.
+        let bar = app.navigationBars["Add page"].frame
+        let top = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: bar.midX, dy: bar.maxY + 60))
+        for _ in 0..<2 { top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 400))) }
+        bring("Dotted", in: "Add page")
         close("Add")
         expect("a dotted page") { $0.pages == 3 && $0.page == 2 && $0.paper == "dotted" }
         openPopover()

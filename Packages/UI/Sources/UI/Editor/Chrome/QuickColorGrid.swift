@@ -113,9 +113,13 @@ struct QuickColorGrid: View {
 
     private func swatch(_ color: InkColor, at index: Int, canRemove: Bool) -> some View {
         let isOn = model.tools.penStyle.color == color
-        return Button { choose(color, at: index) } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn) }
+        // Not a button: in the tests, taps on one did nothing next to the drag.
+        return ColorSwatch(color: model.shownPenColor(color), isOn: isOn)
+            .onTapGesture { choose(color, at: index) }
+            .accessibilityElement()
             .accessibilityLabel(color.chromeName)
-            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { choose(color, at: index) }
             .overlay(alignment: .topTrailing) {
                 if canRemove {
                     // Small on purpose: the rest of the swatch selects. The context menu is the large target.
@@ -124,7 +128,7 @@ struct QuickColorGrid: View {
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(.white, .red)
                             .font(.system(size: 15))
-                            .frame(width: 24, height: 24, alignment: .topTrailing)
+                            .frame(width: 20, height: 20, alignment: .topTrailing)
                             .contentShape(.rect)
                     }
                     .accessibilityLabel("Remove \(color.chromeName)")

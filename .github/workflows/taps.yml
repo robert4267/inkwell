@@ -54,8 +54,7 @@ jobs:
           import glob, json, os, re
           names = os.environ["ONLY"].split() or sorted(
               m for f in glob.glob("Taps/*.swift") for m in re.findall(r"final class (\w+): TapCase", open(f).read()))
-          count = min(5, len(names))
-          print("shards=" + json.dumps([" ".join(names[i::count]) for i in range(count)]))
+          print("shards=" + json.dumps(names))
           PY
 
   taps:
@@ -64,6 +63,8 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # One class at a time each, so that results come early. GitHub gives five Macs at once.
+      max-parallel: 5
       matrix:
         classes: ${{ fromJSON(needs.build.outputs.shards) }}
     steps:
@@ -86,6 +87,13 @@ jobs:
           CLASSES: ${{ matrix.classes }}
         run: |
           set -o pipefail
+          # Tests cannot change the appearance themselves, so they ask for it with a file.
+          while sleep 1; do
+            for look in dark light; do
+              if [ -e /tmp/taps/ask-$look ]; then rm /tmp/taps/ask-$look; xcrun simctl ui booted appearance $look; fi
+            done
+          done > /dev/null 2>&1 &
+          trap "kill $!" EXIT
           only=(); for c in $CLASSES; do only+=("-only-testing:InkwellTaps/$c"); done
           xcodebuild test-without-building -xctestrun Products/*.xctestrun "${only[@]}" \
             -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=18.6' \

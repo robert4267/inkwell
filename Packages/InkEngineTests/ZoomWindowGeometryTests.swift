@@ -57,6 +57,15 @@ final class ZoomWindowGeometryTests: XCTestCase {
         XCTAssertEqual(window.zoom, 3.5)
     }
 
+    func testClosingKeepsThePlace() {
+        var window = makeWindow(.ruledWide)
+        for _ in 0..<5 { window.newLine() }
+        window.resize(to: CGSize(width: 820, height: 0))
+        window.resize(to: .zero)
+        window.resize(to: CGSize(width: 820, height: 210))
+        XCTAssertEqual(window.line, 5)
+    }
+
     func testResizeBeforeFirstLayoutStartsAtTheMargin() {
         var window = makeWindow(.ruledWide, view: .zero)
         XCTAssertFalse(window.isReady)

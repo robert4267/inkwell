@@ -266,6 +266,12 @@ final class TapsNewNotebook: TapCase {
         let bar = "New notebook"
         for name in tints { pick(name) }
         XCTAssertFalse(app.buttons["Teal"].firstMatch.isSelected, "one colour at a time")
+        // The whole strip has to be inside the sheet, which stands in the middle of the window.
+        let sheet = app.navigationBars[bar].frame, bottom = app.windows.firstMatch.frame.maxY - sheet.minY
+        for _ in 0..<4 {
+            guard let strip = tile("Hills"), strip.frame.maxY > bottom - 20 else { break }
+            drag(from: CGPoint(x: sheet.minX + 9, y: sheet.midY + 400), by: CGVector(dx: 0, dy: -120))
+        }
         guard let first = tile("Hills") else { return XCTFail("the chosen cover is in view at first") }
         let rowY = first.frame.midY
         pickStyle("Plain", in: bar, rowY: rowY, forward: false)

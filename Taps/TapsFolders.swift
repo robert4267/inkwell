@@ -92,11 +92,9 @@ final class TapsFolders: TapCase {
             return XCTFail("there is no field for the name", file: file, line: line)
         }
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
-        // An empty field reports its prompt as its value.
+        // An empty field reports its prompt as its value. Deleting does nothing then.
         let old = (field.value as? String) ?? ""
-        if !old.isEmpty, old != field.placeholderValue {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
-        }
+        if !old.isEmpty { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
         if !text.isEmpty { field.typeText(text) }
     }
 
@@ -427,7 +425,7 @@ final class TapsFolders: TapCase {
         tap("Restore Lectures")
         gone(inTrash("Lectures, folder"), "it left the trash")
         tap("Restore University")
-        see(app.staticTexts["The trash is empty."], "the trash is empty")
+        gone(inTrash("University, folder"), "both left the trash")
         press("Documents")
         see(folder("Lectures", holding: "1 item"), "it came back at the top, because its folder was in the trash")
         see(folder("University", holding: "2 items"), "the outer folder came back with its notebooks")
@@ -440,7 +438,7 @@ final class TapsFolders: TapCase {
         see(inTrash("Lectures, folder"), "Cancel keeps it")
         tap("Delete Lectures for good")
         app.alerts.buttons["Delete"].tap()
-        see(app.staticTexts["The trash is empty."], "it is gone for good")
+        gone(inTrash("Lectures, folder"), "it is gone for good")
     }
 
     /// The trash lists the notebook by itself and shows the folder with 0 items, so deleting the folder must not

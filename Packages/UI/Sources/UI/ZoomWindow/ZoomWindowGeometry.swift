@@ -137,7 +137,8 @@ struct ZoomWindowGeometry: Equatable, Sendable {
     }
 
     mutating func resize(to size: CGSize) {
-        guard size != viewSize else { return }
+        // A window that closes shrinks to nothing first. It opens again where it was.
+        guard size != viewSize, size.width > 0, size.height > 0 else { return }
         let wasReady = isReady
         viewSize = size
         if wasReady { clamp() } else { start() }

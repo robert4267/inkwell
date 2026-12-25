@@ -3,12 +3,12 @@ import UIKit
 /// How long a message with an undo button stays.
 @MainActor
 enum MessageTime {
-    /// People who listen to the screen need longer, and so do the tests that press buttons.
-    static var isLong: Bool {
+    /// People who listen to the screen need longer, and so do the tests that press buttons, on slow Macs even more.
+    static func seconds(_ usual: Int) -> Int {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "probe") { return true }
+        if UserDefaults.standard.bool(forKey: "probe") { return 60 }
         #endif
-        return UIAccessibility.isVoiceOverRunning
+        return UIAccessibility.isVoiceOverRunning ? 20 : usual
     }
 }
 
@@ -32,11 +32,17 @@ enum TapSupport {
     }
 }
 
+/// Where the page area is, for the probe.
+@MainActor
+@Observable
+final class TapPlace {
+    static let shared = TapPlace()
+    var canvas = CGRect.zero
+}
+
 /// An invisible text that tells a test what the page and the tools look like inside.
 struct TapProbe: View {
     let model: EditorModel
-    @Environment(AppWindow.self) private var window: AppWindow?
-
     private struct State: Encodable {
         let tool: String
         let pen: String
@@ -83,26 +89,26 @@ struct TapProbe: View {
     }
 
     var body: some View {
-        if UserDefaults.standard.bool(forKey: "probe"), window?.showsLibrary != true {
-            GeometryReader { geometry in
+        if UserDefaults.standard.bool(forKey: "probe") {
+            let canvas = TapPlace.shared.canvas
+            ZStack {
                 Text(verbatim: " ")
                     .frame(width: 2, height: 2)
                     .accessibilityElement()
                     .accessibilityIdentifier("probe")
-                    .accessibilityLabel(text(origin: geometry.frame(in: .global).origin))
+                    .accessibilityLabel(text(origin: canvas.origin))
+                    .position(x: canvas.minX + 1, y: canvas.minY + 1)
+                // A place for gestures with several fingers, away from the bars.
+                Color.clear
+                    .frame(width: canvas.width * 0.6, height: canvas.height * 0.5)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("middle")
+                    .accessibilityLabel("Middle of the page")
+                    .position(x: canvas.midX, y: canvas.minY + canvas.height * 0.55)
             }
-            // A place for gestures with several fingers, away from the bars.
-            .overlay {
-                GeometryReader { geometry in
-                    Color.clear
-                        .frame(width: geometry.size.width * 0.6, height: geometry.size.height * 0.5)
-                        .accessibilityElement()
-                        .accessibilityIdentifier("middle")
-                        .position(x: geometry.size.width / 2, y: geometry.size.height * 0.55)
-                }
-            }
+            .ignoresSafeArea()
             .allowsHitTesting(false)
-            .task { if UserDefaults.standard.bool(forKey: "finger") { model.drawsWithFinger = true } }
+            .task(id: ObjectIdentifier(model)) { if UserDefaults.standard.bool(forKey: "finger") { model.drawsWithFinger = true } }
         }
     }
 }

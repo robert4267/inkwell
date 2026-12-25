@@ -111,8 +111,9 @@ final class TapsLasso: TapCase {
         drag(from: (40, 95), to: (530, 330))
         expect("all is selected") { $0.selectedStrokes == 5 }
         let old = selection.frame
-        selection.pinch(withScale: 0.6, velocity: -1)
-        waitForSelection("two fingers make it smaller") { $0.width < old.width * 0.9 }
+        // Fingers that spread start near the middle, so both land on it.
+        selection.pinch(withScale: 1.3, velocity: 1)
+        waitForSelection("two fingers make it larger") { $0.width > old.width * 1.1 }
         shoot("pinched")
         expect("nothing else happened") { $0.strokes == 5 && $0.selectedStrokes == 5 && $0.page == 0 }
     }
@@ -135,10 +136,10 @@ final class TapsLasso: TapCase {
         let frame = selection.frame
         let place = CGPoint(x: frame.midX, y: middle(frame))
         screen(place).tap()
-        XCTAssertTrue(app.buttons["Cut"].firstMatch.waitForNonExistence(timeout: 4), "a tap puts the menu away")
+        XCTAssertTrue(waits(for: "Cut", toShow: false), "a tap puts the menu away")
         expect("the selection stays") { $0.selectedStrokes == 1 }
         screen(place).tap()
-        XCTAssertTrue(app.buttons["Cut"].firstMatch.waitForExistence(timeout: 4), "a second tap brings it back")
+        XCTAssertTrue(waits(for: "Cut"), "a second tap brings it back")
         XCUIDevice.shared.orientation = .landscapeLeft
         expect("turning the iPad keeps the selection") { $0.selectedStrokes == 1 && $0.pageFrame[2] > 0 }
         shoot("landscape")
@@ -201,11 +202,11 @@ final class TapsLasso: TapCase {
         lassoFirstStroke()
         tap("Copy")
         tap("Read only")
-        XCTAssertTrue(app.buttons["Delete"].firstMatch.waitForNonExistence(timeout: 4),
+        XCTAssertTrue(waits(for: "Delete", toShow: false),
                       "no Delete button while only reading")
         expect("reading lets go of the selection") { $0.selectedStrokes == 0 }
         openPageMore()
-        let button = app.buttons["Paste"].firstMatch
+        let button = shown("Paste")
         XCTAssertTrue(button.waitForExistence(timeout: 5))
         if button.isEnabled { button.tap() } else { closePopover() }
         // An unwanted paste would need a moment to show.
@@ -253,7 +254,8 @@ final class TapsLasso: TapCase {
         expect("undo takes it away") { $0.strokes == 1 && $0.page == 1 }
 
         tap("Library")
-        tap("New notebook")
+        tap("New")
+        tap("Notebook")
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
@@ -345,7 +347,7 @@ final class TapsLasso: TapCase {
 
     /// The toolbar and the selection menu both have a button called More.
     private func openSelectionMore() {
-        XCTAssertTrue(app.buttons["Cut"].firstMatch.waitForExistence(timeout: 5), "the selection menu is there")
+        XCTAssertTrue(waits(for: "Cut"), "the selection menu is there")
         tap("More for selection")
     }
 

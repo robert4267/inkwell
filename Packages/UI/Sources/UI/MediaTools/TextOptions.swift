@@ -228,7 +228,8 @@ private struct BoxStyleEditor: View {
         Button {
             model.changeTextStyle { $0 = preset }
         } label: {
-            PresetSample(style: preset)
+            // The picture itself takes no touches.
+            PresetSample(style: preset).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .contextMenu {

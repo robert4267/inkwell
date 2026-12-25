@@ -127,6 +127,11 @@ public enum ItemEditor {
         var rewrite = PageRewrite(page)
         rewrite.removedStrokes = ink(onNotes: items, of: page)
         if !strokes.isEmpty {
+            // Ink of a note below, which was not chosen, stays with that note.
+            let rest = PageDocument(size: page.size, items: page.items.filter { !items.contains($0.id) },
+                                    strokes: page.strokes)
+            let below = ink(onNotes: Set(rest.items.map(\.id)), of: rest)
+            rewrite.removedStrokes.subtract(below)
             for (i, stroke) in page.strokes.enumerated() where strokes.contains(stroke.id) {
                 rewrite.removedStrokes.insert(i)
             }

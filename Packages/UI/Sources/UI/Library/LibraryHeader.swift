@@ -8,7 +8,9 @@ struct LibraryHeader: View {
     let width: CGFloat
 
     private var isDocuments: Bool { state.tab == .documents }
-    private var isOneRow: Bool { width >= 640 }
+    /// Below this width the options would lie under the window controls of iPadOS, in the middle
+    /// of the top edge, which take the touches.
+    private var isOneRow: Bool { width >= 900 }
     private var folder: LibraryFolder? { isDocuments ? state.place.flatMap { state.library.folder($0) } : nil }
 
     var body: some View {

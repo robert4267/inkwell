@@ -144,7 +144,7 @@ final class TapsZoom: TapCase {
             XCTAssertEqual(button("Zoom level and options").value as? String, level)
         }
         for _ in 0..<6 where !app.staticTexts["End of page"].exists {
-            button("New line").tap(withNumberOfTaps: 12, numberOfTouches: 1)
+            button("New line").tap(withNumberOfTaps: 10, numberOfTouches: 1)
         }
         XCTAssertTrue(app.staticTexts["End of page"].waitForExistence(timeout: 3), "the last line says so")
         shoot("end-of-page")
@@ -371,7 +371,8 @@ final class TapsZoom: TapCase {
         return coordinate(CGPoint(x: left + (window.width - left) * CGFloat(x), y: top + (window.height - 20 - top) * CGFloat(y)))
     }
 
+    /// Above the handle of the zone, which takes a finger in the middle.
     private func writeInWindow(from start: Double, to end: Double) {
-        inWindow(start, 0.5).press(forDuration: 0.05, thenDragTo: inWindow(end, 0.5))
+        inWindow(start, 0.25).press(forDuration: 0.05, thenDragTo: inWindow(end, 0.25))
     }
 }

@@ -501,6 +501,12 @@ final class TextEditingView: UIView, UITextViewDelegate {
 
 /// Keeps undo inside the text and finishes on Escape.
 final class PageTextView: UITextView {
+    /// The system leaves the zoom out, which makes VoiceOver's frame too large or too small.
+    override var accessibilityFrame: CGRect {
+        get { UIAccessibility.convertToScreenCoordinates(bounds, in: self) }
+        set { super.accessibilityFrame = newValue }
+    }
+
     var onFinish: (() -> Void)?
 
     override var keyCommands: [UIKeyCommand]? {

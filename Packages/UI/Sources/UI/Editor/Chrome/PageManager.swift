@@ -102,6 +102,8 @@ final class PageManager {
 
     /// Each copy lands right after its page.
     func duplicate(_ ids: Set<PageID>, in model: EditorModel) {
+        // The bar still takes a second tap while it goes away.
+        guard !justStopped else { return }
         for id in model.document.inOrder(ids) { model.duplicatePage(id) }
         finish(ids)
     }

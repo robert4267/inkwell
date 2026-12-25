@@ -126,6 +126,8 @@ public final class ViewportController: NSObject {
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.scrollsToTop = false
+        // Page Up and Page Down turn the page instead.
+        scrollView.allowsKeyboardScrolling = false
         scrollView.isDirectionalLockEnabled = true
         scrollView.minimumZoomScale = 0.5
         scrollView.maximumZoomScale = ViewportGeometry.maximumZoom

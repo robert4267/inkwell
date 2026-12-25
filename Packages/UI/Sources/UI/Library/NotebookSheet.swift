@@ -79,12 +79,22 @@ struct NotebookSheet: View {
             HStack {
                 Text("Size")
                 Spacer()
-                Picker("Size", selection: $paper.format) {
-                    ForEach(PageSize.presets) { Text($0.name).tag(TemplateChoice.Format.preset($0.name)) }
+                Menu {
+                    Picker("Size", selection: $paper.format) {
+                        ForEach(PageSize.presets) { Text($0.name).tag(TemplateChoice.Format.preset($0.name)) }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(sizeName)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                    }
+                    .foregroundStyle(ChromeColor.accent)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
                 }
-                .pickerStyle(.menu)
+                .accessibilityLabel("Size, \(sizeName)")
             }
-            .frame(minHeight: 44)
             Picker("Orientation", selection: $paper.isLandscape) {
                 Text("Portrait").tag(false)
                 Text("Landscape").tag(true)
@@ -92,6 +102,10 @@ struct NotebookSheet: View {
             .pickerStyle(.segmented)
             Toggle("Cover", isOn: $hasCover).frame(minHeight: 44)
         }
+    }
+
+    private var sizeName: String {
+        if case .preset(let name) = paper.format { name } else { "" }
     }
 
     private func create() {

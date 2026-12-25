@@ -233,10 +233,18 @@ final class TapsLibraryHome: TapCase {
         // The simulator has no passcode.
         openMenu("Sketchbook")
         press("Lock")
+        let question = app.alerts.buttons["Lock"].firstMatch
+        see(question, "locking asks first")
+        question.tap()
         let alert = app.alerts["This iPad has no passcode"]
-        see(alert, "the app says why it cannot lock")
-        alert.buttons["OK"].tap()
-        XCTAssertFalse(item("Sketchbook").label.contains("locked"), "nothing is locked")
+        if alert.waitForExistence(timeout: 4) {
+            alert.buttons["OK"].tap()
+            XCTAssertFalse(item("Sketchbook").label.contains("locked"), "nothing is locked")
+        } else {
+            XCTAssertTrue(item("Sketchbook").label.contains("locked"), "this simulator can lock")
+            // Taking the lock off would ask for a passcode.
+            return
+        }
         openMenu("Journal")
         press("Remove lock")
         see(app.staticTexts["Lock removed"], "the app says that the lock is gone")
@@ -287,7 +295,7 @@ final class TapsLibraryHome: TapCase {
         XCUIDevice.shared.orientation = .portrait
         tap("Select all")
         title("8 selected")
-        tap("Select all")
+        tap("Select none")
         title("Select")
         tap("Done")
         title("Documents")

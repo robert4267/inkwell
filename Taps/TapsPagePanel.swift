@@ -27,14 +27,14 @@ final class TapsPagePanel: TapCase {
         // In a narrow window the panel makes way for the page.
         goToPage("1")
         expect("the first page is open") { $0.page == 0 }
-        row("Summary").tap()
+        row("Summary").hit()
         expect("the outline leads to its page") { $0.page == 1 }
         XCTAssertTrue(app.buttons["Outline"].waitForNonExistence(timeout: 3), "the panel closed")
 
         openPanel()
         tap("Outline")
         XCTAssertTrue(row("Summary").waitForExistence(timeout: 3))
-        row("Summary").press(forDuration: 1.2)
+        row("Summary").hold(for: 1.2)
         tap("Remove from outline")
         XCTAssertTrue(hint.waitForExistence(timeout: 3), "the title is gone")
 
@@ -56,7 +56,7 @@ final class TapsPagePanel: TapCase {
         XCTAssertTrue(thumbnail(1).waitForNonExistence(timeout: 3), "only marked pages are left")
         XCTAssertTrue(app.buttons["Only bookmarked pages"].isSelected)
         shoot("only-bookmarks")
-        app.buttons["Page 2, bookmarked"].press(forDuration: 1.2)
+        app.buttons["Page 2, bookmarked"].hold(for: 1.2)
         tap("Remove bookmark")
         XCTAssertTrue(app.staticTexts["No bookmarked pages"].waitForExistence(timeout: 3))
         expect("no page is marked") { $0.bookmarks == 0 }
@@ -77,10 +77,11 @@ final class TapsPagePanel: TapCase {
         expect("three pages, the last one is open") { $0.pages == 3 && $0.page == 2 && $0.strokes == 0 }
         openPanel()
         XCTAssertTrue(thumbnail(3).waitForExistence(timeout: 3))
-        thumbnail(1).press(forDuration: 0.8, thenDragTo: thumbnail(3), withVelocity: .slow, thenHoldForDuration: 0.6)
+        // Longer would open the menu, and the finger would slide over its items.
+        thumbnail(1).press(forDuration: 0.55, thenDragTo: thumbnail(3), withVelocity: .default, thenHoldForDuration: 0.6)
         expect("the open page moved forward by one") { $0.page == 1 && $0.pages == 3 }
         shoot("reordered")
-        thumbnail(3).tap()
+        thumbnail(3).hit()
         expect("the page with ink is the last one now") { $0.page == 2 && $0.strokes == 1 }
         restart()
         waitForEditor()
@@ -93,7 +94,7 @@ final class TapsPagePanel: TapCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         openPanel()
         XCTAssertTrue(thumbnail(1).waitForExistence(timeout: 5))
-        thumbnail(1).tap()
+        thumbnail(1).hit()
         expect("the first page is open") { $0.page == 0 }
         XCTAssertTrue(thumbnail(2).exists, "a docked panel stays")
         let middle = Double(app.windows.firstMatch.frame.midX)
@@ -106,7 +107,7 @@ final class TapsPagePanel: TapCase {
         XCUIDevice.shared.orientation = .portrait
         expect("the page is upright again and the ink is there") { $0.strokes == 1 && ($0.pageFrame.first ?? 999) < 200 }
         XCTAssertTrue(thumbnail(2).waitForExistence(timeout: 5), "turning the iPad keeps the panel")
-        thumbnail(2).tap()
+        thumbnail(2).hit()
         XCTAssertTrue(thumbnail(1).waitForNonExistence(timeout: 3), "a floating panel makes way")
         expect("the second page is open") { $0.page == 1 }
         // Twice fast ends where it started.
@@ -163,7 +164,7 @@ final class TapsPagePanel: TapCase {
         startInNotebook()
         openPanel()
         hold(1, choose: "Add page after")
-        tap("Cornell")
+        bring("Cornell", in: "Add page")
         tap("Add")
         expect("a page came after") { $0.pages == 2 && $0.page == 1 && $0.paper == "cornell" }
         hold(1, choose: "Add page before")
@@ -268,7 +269,7 @@ final class TapsPagePanel: TapCase {
         tap("Recover")
         tap("Done")
         expect("the page is back") { $0.pages == 2 && $0.deleted == 0 && $0.page == 0 }
-        thumbnail(2).tap()
+        thumbnail(2).hit()
         expect("with its ink") { $0.page == 1 && $0.strokes == 2 }
     }
 
@@ -277,12 +278,12 @@ final class TapsPagePanel: TapCase {
         let before = try state.paper
         draw(from: (0.3, 0.4), to: (0.7, 0.42))
         more("Change template")
-        tap("Cornell")
+        bring("Cornell", in: "Change template")
         tap("Cancel")
         expect("cancelling changes nothing") { $0.paper == before }
         more("Change template")
         tap("Dark")
-        tap("Cornell")
+        bring("Cornell", in: "Change template")
         tap("Apply")
         expect("the paper changed under the ink") { $0.paper == "cornell" && $0.isDarkPaper && $0.strokes == 1 }
         shoot("dark-cornell")
@@ -309,7 +310,7 @@ final class TapsPagePanel: TapCase {
         expect("the finger draws again") { $0.strokes == 1 }
         tap("Read only")
         tap("More")
-        let paste = app.buttons["Paste"].firstMatch
+        let paste = shown("Paste")
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         XCTAssertFalse(paste.isEnabled, "nothing is pasted while reading")
     }
@@ -334,13 +335,13 @@ final class TapsPagePanel: TapCase {
         guard entry.waitForExistence(timeout: 5) else {
             return XCTFail("the menu has no \(item)", file: file, line: line)
         }
-        entry.tap()
+        entry.hit()
     }
 
     private func hold(_ number: Int, choose item: String, file: StaticString = #filePath, line: UInt = #line) {
         let page = thumbnail(number)
         XCTAssertTrue(page.waitForExistence(timeout: 5), "page \(number) is in the panel", file: file, line: line)
-        page.press(forDuration: 1.2)
+        page.hold(for: 1.2)
         tap(item, file: file, line: line)
     }
 

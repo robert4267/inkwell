@@ -77,7 +77,7 @@ struct EditorScreen: View {
             .overlay { ZoomFrameLayer(model: model) }
             .overlay { DamagedPageNote(model: model) }
             #if DEBUG
-            .overlay { TapProbe(model: model) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TapPlace.shared.canvas = $0 }
             #endif
             .clipped()
     }

@@ -148,6 +148,12 @@ final class SelectionView: UIView {
     // MARK: Appearance
 
     /// A frame around something else starts from nothing instead of jumping there.
+    /// Around the selection, not the whole page that this view covers.
+    override var accessibilityFrame: CGRect {
+        get { quad.map { UIAccessibility.convertToScreenCoordinates($0.bounds, in: self) } ?? .zero }
+        set { super.accessibilityFrame = newValue }
+    }
+
     private func appear() {
         isShown = true
         isAccessibilityElement = true
@@ -235,7 +241,6 @@ final class SelectionView: UIView {
         let strength: Float = guides.isEmpty ? 0 : 1
         if guideLines.opacity != strength { guideLines.fade(to: strength, duration: 0.12) }
         drawAnchors(accent)
-        accessibilityFrame = UIAccessibility.convertToScreenCoordinates(quad.bounds, in: self)
     }
 
     /// Places a dragged line end can hold on to. The ones in use are filled.

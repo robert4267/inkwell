@@ -448,16 +448,16 @@ final class TapsImages: TapCase {
 
     /// The one next to the selection. The bar at the top has a button of the same name.
     private func openSelectionMore(file: StaticString = #filePath, line: UInt = #line) {
-        let neighbour = app.buttons["Duplicate"].firstMatch
-        guard neighbour.waitForExistence(timeout: 5) else {
+        let neighbour = shown("Duplicate")
+        guard neighbour.exists else {
             return XCTFail("the selection has no menu", file: file, line: line)
         }
         let row = neighbour.frame.midY
-        guard let more = app.buttons.matching(identifier: "More").allElementsBoundByIndex
+        guard let more = app.buttons.matching(identifier: "More for selection").allElementsBoundByIndex
             .first(where: { abs($0.frame.midY - row) < 10 }) else {
             return XCTFail("the selection menu has no \u{201C}More\u{201D}", file: file, line: line)
         }
-        more.tap()
+        more.hit()
     }
 
     /// An entry of an open system menu, when something behind it has the same name.

@@ -62,7 +62,10 @@ final class TapsText: TapCase {
 
     private func closePopover() {
         let outside = app.otherElements["PopoverDismissRegion"].firstMatch
-        if outside.exists { outside.tap() } else { onPage(0.05, 0.95).tap() }
+        if outside.exists {
+            // Its middle can lie under the popover.
+            outside.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.45)).tap()
+        } else { onPage(0.05, 0.95).tap() }
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
     }
 
@@ -215,6 +218,7 @@ final class TapsText: TapCase {
         XCTAssertTrue(app.buttons["Preset"].firstMatch.waitForExistence(timeout: 3), "the saved style shows")
         padding.buttons.element(boundBy: 0).tap()
         waitUntil("less padding makes the box lower") { box.frame.height < padded - 1 }
+        shoot("preset")
         tap("Preset")
         waitUntil("the saved style brings its padding back") { abs(box.frame.height - padded) < 1 }
         app.buttons["Preset"].firstMatch.press(forDuration: 1)

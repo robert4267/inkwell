@@ -24,15 +24,15 @@ final class TapsRulerTimer: TapCase {
         waitFor("an empty angle changes nothing") { self.value(of: angle) == "22.5°" }
 
         let before = value(of: unit)
-        unit.tap()
+        unit.hit()
         waitFor("the unit changes") { self.value(of: unit) != before }
         shoot("ruler-unit")
 
         XCUIDevice.shared.orientation = .landscapeLeft
-        waitFor("the ruler can be used after turning the iPad") { angle.exists && angle.isHittable }
+        waitFor("the ruler can be used after turning the iPad") { angle.exists && self.app.windows.firstMatch.frame.contains(angle.frame) }
         shoot("ruler-landscape")
         XCUIDevice.shared.orientation = .portrait
-        waitFor("the ruler is still there") { angle.exists && angle.isHittable }
+        waitFor("the ruler is still there") { angle.exists && self.app.windows.firstMatch.frame.contains(angle.frame) }
         tap("Close ruler")
         waitFor("the ruler is gone") { !angle.exists }
 
@@ -284,9 +284,9 @@ final class TapsRulerTimer: TapCase {
     func testCustomiseToolbar() throws {
         startDemo("writing", ["-reset", "YES"])
         choose("Customise toolbar", from: "Accessories")
-        tap("Hide Laser pointer")
+        bring("Hide Elements", in: "Customise toolbar")
+        bring("Hide Laser pointer", in: "Customise toolbar")
         XCTAssertTrue(app.buttons["Show Laser pointer"].waitForExistence(timeout: 5))
-        tap("Hide Elements")
         shoot("customise")
         tap("Done")
         waitFor("hidden tools leave the toolbar") {
@@ -294,8 +294,8 @@ final class TapsRulerTimer: TapCase {
                 && self.app.buttons["Lasso"].exists
         }
         choose("Customise toolbar", from: "Accessories")
-        tap("Show Laser pointer")
-        tap("Reset toolbar")
+        bring("Show Laser pointer", in: "Customise toolbar")
+        bring("Reset toolbar", in: "Customise toolbar")
         tap("Done")
         waitFor("all tools are back") {
             self.app.buttons["Laser pointer"].exists && self.app.buttons["Elements"].exists

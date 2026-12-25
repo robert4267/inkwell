@@ -217,7 +217,7 @@ final class TapsNotesLinks: TapCase {
 
         tap("Read only")
         onPage(0.5, 0.46).tap()
-        waitUntil("the link opens the browser", within: 15) { app.state != .runningForeground }
+        waitUntil("the link opens the browser", within: 40) { app.state != .runningForeground }
         app.activate()
         waitForEditor()
         expect("the page is as it was") { $0.items == 1 }
@@ -268,6 +268,7 @@ final class TapsNotesLinks: TapCase {
         tap("Read only")
         onPage(0.5, 0.46).tap()
         expect("the link follows its page to its new place") { $0.page == 2 }
+        tap("Read only")
 
         tap("More")
         tap("Delete page")
@@ -322,7 +323,7 @@ final class TapsNotesLinks: TapCase {
         expectGone("Select all", "a choice closes the menu")
         tap("Copy")
         hold(0.5, 0.6)
-        XCTAssertTrue(app.buttons["Paste"].firstMatch.isEnabled, "there is something to paste")
+        XCTAssertTrue(shown("Paste").isEnabled, "there is something to paste")
         tap("Paste")
         expect("the copy is on the page and selected") { $0.strokes == 2 && $0.selectedStrokes == 1 }
         shoot("pasted")

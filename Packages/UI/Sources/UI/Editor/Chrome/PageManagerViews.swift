@@ -217,7 +217,7 @@ struct PageNoticeBar: View {
         .motion(Motion.quick, value: notice?.id)
         .task(id: notice?.id) {
             guard let id = notice?.id else { return }
-            try? await Task.sleep(for: .seconds(MessageTime.isLong ? 20 : 6))
+            try? await Task.sleep(for: .seconds(MessageTime.seconds(6)))
             if !Task.isCancelled { manager.hideNotice(id) }
         }
     }

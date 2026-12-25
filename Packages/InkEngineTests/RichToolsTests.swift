@@ -248,6 +248,17 @@ final class RichToolsTests: XCTestCase {
         XCTAssertEqual(afterDouble.strokes[0].style.width, 4, accuracy: 0.001)
     }
 
+    /// A copy lies partly on its original, so the ink of both is under the copy.
+    func testDeletingACopyKeepsTheInkBelow() {
+        let note = RichInk.note(CGRect(x: 100, y: 100, width: 200, height: 200))
+        let copy = RichInk.note(CGRect(x: 116, y: 116, width: 200, height: 200))
+        let own = RichInk.line(140, 180, 220, 180), copied = RichInk.line(156, 196, 236, 196)
+        let page = RichInk.page([own, copied], items: [note, copy])
+        let after = RichInk.apply(ItemEditor.delete(items: [copy.id], strokes: [copied.id], in: page), to: page)
+        XCTAssertEqual(after.strokes, [own])
+        XCTAssertEqual(after.items, [note])
+    }
+
     func testRotatedNoteAndOverlappingNotes() {
         let lower = RichInk.note(CGRect(x: 100, y: 100, width: 200, height: 100), rotation: .pi / 2)
         let upper = RichInk.note(CGRect(x: 180, y: 60, width: 200, height: 60))

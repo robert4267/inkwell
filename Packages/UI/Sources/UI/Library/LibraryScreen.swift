@@ -295,7 +295,7 @@ private struct ToastView: View {
         .task(id: isCovered) {
             guard !isCovered else { return }
             // Finding the button takes longer with VoiceOver.
-            try? await Task.sleep(for: .seconds(MessageTime.isLong ? 20 : 5))
+            try? await Task.sleep(for: .seconds(MessageTime.seconds(5)))
             if !Task.isCancelled { close() }
         }
     }

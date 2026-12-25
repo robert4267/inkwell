@@ -37,6 +37,9 @@ public struct RootView: View {
                     .transition(.opacity)
             }
         }
+        #if DEBUG
+        .overlay { if let editor = window.editor, isReady, !window.showsLibrary { TapProbe(model: editor) } }
+        #endif
         .modifier(LibraryProblems(library: window.library))
         .task {
             guard !isReady else { return }

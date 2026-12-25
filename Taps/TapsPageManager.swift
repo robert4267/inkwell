@@ -20,13 +20,13 @@ final class TapsPageManager: TapCase {
         checkTitle("1 selected")
         XCTAssertTrue(page(1).isSelected)
         XCTAssertFalse(page(2).isSelected)
-        XCTAssertTrue(app.buttons["Delete"].isEnabled)
+        XCTAssertTrue(shown("Delete").isEnabled)
         tapPage(1)
         checkTitle("Select pages")
         tap("Select all")
         checkTitle("2 selected")
         XCTAssertTrue(app.staticTexts["A notebook keeps at least one page."].exists)
-        XCTAssertFalse(app.buttons["Delete"].isEnabled, "one page has to stay")
+        XCTAssertFalse(shown("Delete").isEnabled, "one page has to stay")
         XCTAssertFalse(app.buttons["Move to"].isEnabled, "one page has to stay")
         XCTAssertTrue(app.buttons["Copy to"].isEnabled)
         shoot("all-selected")
@@ -103,7 +103,7 @@ final class TapsPageManager: TapCase {
         startThreePages()
         openOverview()
         select(1)
-        app.buttons["Duplicate"].firstMatch.doubleTap()
+        shown("Duplicate").doubleTap()
         XCTAssertTrue(page(4).waitForExistence(timeout: 3), "the copy shows")
         XCTAssertFalse(page(5).exists, "tapping twice makes one copy")
         XCTAssertTrue(app.buttons["Select pages"].waitForExistence(timeout: 3), "selecting ends")
@@ -156,7 +156,7 @@ final class TapsPageManager: TapCase {
         let row = button(startingWith: "After the current page")
         XCTAssertTrue(button(startingWith: "At the end").waitForExistence(timeout: 5))
         guard row.exists, row.isEnabled else { return }
-        row.tap()
+        row.hit()
         XCTAssertFalse(app.staticTexts["1 page moved."].waitForExistence(timeout: 3), "the page did not move")
     }
 
@@ -195,7 +195,7 @@ final class TapsPageManager: TapCase {
         tap("Open another notebook")
         let second = button(startingWith: "Second, notebook")
         XCTAssertTrue(second.waitForExistence(timeout: 5))
-        second.tap()
+        second.hit()
         expect("both pages arrived") { $0.tabs.contains("Second") && $0.pages == 3 }
         check(strokes: [0, 1, 1])
     }
@@ -235,7 +235,11 @@ final class TapsPageManager: TapCase {
         XCTAssertTrue(app.buttons["Deleted pages, 2"].waitForExistence(timeout: 3))
         XCTAssertFalse(page(2).exists)
         shoot("deleted")
-        tap("Undo")
+        // The toolbar and the page panel under the overview have an Undo as well: further up, and further left.
+        let middle = app.windows.firstMatch.frame.midY
+        app.buttons.matching(identifier: "Undo").allElementsBoundByIndex
+            .map { ($0, $0.frame) }.filter { $0.1.width > 0 && $0.1.minY > middle }
+            .max { $0.1.maxX < $1.1.maxX }?.0.center.tap()
         XCTAssertTrue(app.buttons["Page 2, bookmarked"].waitForExistence(timeout: 3), "the bookmark is back too")
         closeOverview()
         expect("everything is as before") {
@@ -257,7 +261,8 @@ final class TapsPageManager: TapCase {
         waitForEditor()
         expect("they are still under Deleted pages") { $0.pages == 1 && $0.deleted == 2 }
         openOverview()
-        tap("Deleted pages, 2")
+        // The panel under the overview has the same button, further down.
+        button("Deleted pages, 2", lowest: false)?.center.tap()
         XCTAssertTrue(app.navigationBars["Deleted pages"].waitForExistence(timeout: 5))
         shoot("deleted-pages")
         // The last page comes first.
@@ -292,15 +297,18 @@ final class TapsPageManager: TapCase {
         expect("one stroke") { $0.strokes == 1 }
         let before = try state
         openOverview()
-        page(1).press(forDuration: 1.2)
+        page(1).hold(for: 1.2)
         XCTAssertTrue(app.buttons["Turn right"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Delete"].isEnabled, "the only page stays")
+        XCTAssertFalse(shown("Delete").isEnabled, "the only page stays")
         XCTAssertFalse(app.buttons["Move to"].isEnabled, "the only page stays")
         shoot("menu")
-        app.buttons["Duplicate"].firstMatch.tap()
+        tap("Duplicate")
         XCTAssertTrue(page(2).waitForExistence(timeout: 3))
         hold(1, choose: "Turn right")
-        hold(2, choose: "Select pages")
+        page(2).hold(for: 1.2)
+        XCTAssertTrue(app.buttons["Turn right"].waitForExistence(timeout: 5))
+        // The bar of the overview has a button with this name too, further up.
+        button("Select pages", lowest: true)?.center.tap()
         checkTitle("1 selected")
         XCTAssertTrue(page(2).isSelected)
         done()
@@ -363,15 +371,17 @@ final class TapsPageManager: TapCase {
     }
 
     private func page(_ number: Int) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Page \(number)",
-                                         "Page \(number), bookmarked")).firstMatch
+        // The panel under the overview has the same pages, but smaller.
+        let all = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Page \(number)",
+                                                   "Page \(number), bookmarked"))
+        return all.allElementsBoundByIndex.max { $0.frame.width < $1.frame.width } ?? all.firstMatch
     }
 
     private func tapPage(_ number: Int, file: StaticString = #filePath, line: UInt = #line) {
         guard page(number).waitForExistence(timeout: 5) else {
             return XCTFail("there is no page \(number)", file: file, line: line)
         }
-        page(number).tap()
+        page(number).hit()
     }
 
     private func openPanel() {
@@ -404,17 +414,20 @@ final class TapsPageManager: TapCase {
 
     private func hold(_ number: Int, choose item: String) {
         XCTAssertTrue(page(number).waitForExistence(timeout: 5), "page \(number)")
-        page(number).press(forDuration: 1.2)
+        page(number).hold(for: 1.2)
         tap(item)
     }
 
     /// Chooses a place in the sheet of Copy to and Move to, and waits until the sheet is gone.
     private func tapRow(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let row = button(startingWith: title)
-        guard row.waitForExistence(timeout: 5) else {
+        // A tab under the sheet can have the same name.
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title))
+        _ = rows.firstMatch.waitForExistence(timeout: 5)
+        let row = app.navigationBars.matching(NSPredicate(format: "identifier ENDSWITH ' to'")).firstMatch
+        guard let place = rows.allElementsBoundByIndex.max(by: { $0.frame.width < $1.frame.width }) else {
             return XCTFail("there is no place \(title)", file: file, line: line)
         }
-        row.tap()
+        place.center.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 8), "the sheet closes", file: file, line: line)
     }
 

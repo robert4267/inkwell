@@ -206,6 +206,8 @@ final class TapsEraserTape: TapCase {
         tap("Read only")
         onPage(0.5, 0.5).tap()
         shoot("tapped-again")
+        // While only reading, undo is off.
+        tap("Read only")
         // Both taps were steps of their own, so the tape itself goes only with the third undo.
         tap("Undo")
         expect("the second tap is undone") { $0.strokes == 1 && $0.canUndo }
