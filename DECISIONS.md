@@ -41,3 +41,10 @@
 - `.goodnotes` import follows descriptions by other projects and has never seen a file of robert's. Pen widths, moved strokes, turned pages and cropped pictures are the uncertain parts.
 - Left out: MultipeerConnectivity (optional in the brief, backups cover it) and saving in the background longer than iPadOS allows.
 - Buttons in a navigation bar with a dark background keep the accent tint. Set the tint, `toolbarColorScheme` alone does not change it.
+
+## Button tests (after build 31)
+- `taps.yml` cancels a running run of the same branch. Use one branch per run.
+- Covered screens stay in the accessibility tree, so one label can match several buttons. Choose by place on screen, not by order.
+- `isHittable` can be wrong after turning the iPad. Press for real and check what the app did.
+- A Button inside some popovers took no taps. `onTapGesture` with accessibility traits, or `contentShape` on the label, fixed it.
+- Changing the appearance during a UI test had no effect, neither from the test nor with `simctl`.
