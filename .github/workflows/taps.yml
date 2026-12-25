@@ -7,6 +7,9 @@ on:
       only:
         description: Test classes
         default: ""
+      ipados:
+        description: 27 as on the real iPad, or 18 for the oldest supported
+        default: "27"
 
 permissions:
   contents: read
@@ -36,8 +39,9 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project Inkwell.xcodeproj -scheme Taps \
-            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+          # Optimised like the app on the iPad, but with the parts that only tests use.
+          xcodebuild build-for-testing -project Inkwell.xcodeproj -scheme Taps -configuration Release \
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG \
             -IDEBuildingContinueBuildingAfterErrors=YES -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO | tee build.log
           tar czf products.tgz -C DerivedData/Build/Products .
       - uses: actions/upload-artifact@v4
@@ -59,8 +63,12 @@ jobs:
 
   taps:
     needs: build
-    runs-on: macos-15
+    runs-on: ${{ inputs.ipados == '18' && 'macos-15' || 'xcode-27' }}
     timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/${{ inputs.ipados == '18' && 'Xcode_16.4' || 'Xcode_27.2' }}.app/Contents/Developer
+      DEVICE: ${{ inputs.ipados == '18' && 'iPad Air 11-inch (M3)' || 'iPad Air 11-inch (M4)' }}
+      SYSTEM: ${{ inputs.ipados == '18' && '18.6' || '27.2' }}
     strategy:
       fail-fast: false
       # One class at a time each, so that results come early. GitHub gives five Macs at once.
@@ -75,10 +83,12 @@ jobs:
         run: |
           mkdir -p Products /tmp/taps && tar xzf products.tgz -C Products
           for i in 1 2 3 4 5 6; do
-            xcrun simctl boot 'iPad Air 11-inch (M3)' && break
+            id=$(xcrun simctl list devices "iOS $SYSTEM" available | grep -F "$DEVICE (" | grep -oE '[0-9A-F-]{36}' | head -1)
+            [ -n "$id" ] && xcrun simctl boot "$id" && break
             sleep 10
           done
-          xcrun simctl bootstatus 'iPad Air 11-inch (M3)'
+          xcrun simctl bootstatus "$id"
+          echo "DEVICE_ID=$id" >> "$GITHUB_ENV"
           # The on-screen keyboard, as on an iPad without a keyboard.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
       - name: Press
@@ -96,8 +106,11 @@ jobs:
           trap "kill $!" EXIT
           only=(); for c in $CLASSES; do only+=("-only-testing:InkwellTaps/$c"); done
           xcodebuild test-without-building -xctestrun Products/*.xctestrun "${only[@]}" \
-            -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=18.6' \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
             -parallel-testing-enabled NO -resultBundlePath Taps.xcresult | tee /tmp/taps/log-${{ strategy.job-index }}.txt
+      - name: Keep crash reports
+        if: always()
+        run: cp ~/Library/Logs/DiagnosticReports/Inkwell*.ips /tmp/taps/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

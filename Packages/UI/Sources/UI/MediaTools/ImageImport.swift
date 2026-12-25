@@ -45,12 +45,19 @@ enum ImageImport {
         return nil
     }
 
-    private static func encode(_ image: CGImage, as type: UTType) -> Data? {
+    static func encode(_ image: CGImage, as type: UTType) -> Data? {
         let data = NSMutableData()
         guard let file = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         return CGImageDestinationFinalize(file) && data.length > 0 ? data as Data : nil
+    }
+
+    /// Only the first page of a PDF becomes a picture.
+    static func leavesOutPages(_ asset: PageAsset) -> Bool {
+        guard asset.kind == .pdf, let provider = CGDataProvider(data: asset.data as CFData),
+              let document = CGPDFDocument(provider) else { return false }
+        return document.numberOfPages > 1
     }
 
     /// Decoding a large photo takes a while, so it runs in the background.
@@ -95,22 +102,34 @@ enum ImageImport {
 @MainActor
 enum MediaTransfer {
     static let types: [UTType] = [.image, .pdf, .utf8PlainText]
+    /// Starts the text that stands for a page while it is dragged in the page panel.
+    static let pagePrefix = "inkwell-page:"
 
     /// `point` is in page space. Nil uses the middle of the view.
     static func insert(_ providers: [NSItemProvider], into model: EditorModel, at point: CGPoint? = nil) {
+        let start = model.newBatch(at: point)
         Task {
-            var batch = PlacedBatch(at: point ?? model.visibleCenter)
+            var batch = start
             for provider in providers {
                 if let type = [UTType.image, .pdf].first(where: {
                     provider.hasItemConformingToTypeIdentifier($0.identifier)
                 }) {
                     if let data = await load(type, from: provider), let asset = await ImageImport.prepare(data) {
+                        guard model.stillTakes(batch) else { return }
                         batch.add(model.insert(asset, at: batch.place))
+                        model.mentionPagesLeftOut(of: asset)
                     } else {
                         model.media.problem = "This picture could not be read."
                     }
                 } else if let data = await load(.utf8PlainText, from: provider),
                           let text = String(data: data, encoding: .utf8) {
+                    guard !text.hasPrefix(pagePrefix) else {
+                        model.media.problem = MediaSession.pagesStay
+                        continue
+                    }
+                    guard model.stillTakes(batch) else { return }
+                    // Without a place of its own, text goes where someone is typing.
+                    if point == nil, model.media.editor?.insert(text) == true { continue }
                     batch.add(model.insert(text: text, at: batch.place))
                 }
             }

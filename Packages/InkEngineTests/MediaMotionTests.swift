@@ -113,7 +113,7 @@ final class MediaMotionTests: XCTestCase {
             context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
         }
         let model = try makeModel()
-        var batch = PlacedBatch(at: CGPoint(x: 200, y: 300))
+        var batch = PlacedBatch(at: CGPoint(x: 200, y: 300), on: model.page.id)
         for _ in 0..<3 {
             batch.add(model.insert(PageAsset(kind: .image, data: picture), at: batch.place))
         }

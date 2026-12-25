@@ -1,10 +1,10 @@
 import CoreContracts
 import SwiftUI
 
-/// Pages, outline and audio of the open notebook, at the left edge.
+/// Pages and outline of the open notebook, at the left edge.
 struct PagePanel: View {
     private enum Tab: String, CaseIterable, Identifiable {
-        case pages = "Pages", outline = "Outline", audio = "Audio"
+        case pages = "Pages", outline = "Outline"
         var id: String { rawValue }
     }
 
@@ -24,16 +24,13 @@ struct PagePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("Panel", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Tab.allCases) { @Sendable tab in Text(tab.rawValue).tag(tab) }
             }
             .pickerStyle(.segmented)
             .padding([.horizontal, .top], 12)
             switch tab {
             case .pages: pages
             case .outline: OutlineList(model: model, didGo: didGo)
-            case .audio:
-                ContentUnavailableView("No recordings yet", systemImage: ChromeIcon.audio.rawValue,
-                                       description: Text("Audio recording arrives in a later version."))
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -113,14 +110,10 @@ struct PageOverview: View {
     }
 
     var body: some View {
+        let setup = OverviewSetup(model: model, manager: manager, onlyBookmarks: onlyBookmarks,
+                                  send: { transfer = $0 }, close: { dismiss() })
         NavigationStack {
-            GeometryReader { geometry in
-                PageGrid(model: model, manager: manager, columns: PageGridLayout.columns(for: geometry.size.width),
-                         onlyBookmarks: onlyBookmarks, selects: true,
-                         startSelecting: { manager.startSelecting(with: $0) }, didGo: { dismiss() })
-                    .tint(ChromeColor.accent)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { actions }
-            }
+            GeometryReader { @Sendable geometry in OverviewPages(setup: setup, width: geometry.size.width) }
             .navigationTitle(manager.ticks?.title ?? model.document.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(ChromeColor.bar, for: .navigationBar)
@@ -176,12 +169,40 @@ struct PageOverview: View {
         }
         .accessibilityLabel("Deleted pages, \(count)")
     }
+}
+
+private struct OverviewSetup: Sendable {
+    let model: EditorModel
+    let manager: PageManager
+    let onlyBookmarks: Bool
+    let send: @MainActor (PageTransfer) -> Void
+    let close: @MainActor () -> Void
+}
+
+private struct OverviewPages: View {
+    let setup: OverviewSetup
+    let width: CGFloat
+
+    /// SwiftUI may make these views off the main thread. So may it with all others here that have such an `init`.
+    nonisolated init(setup: OverviewSetup, width: CGFloat) {
+        self.setup = setup
+        self.width = width
+    }
+
+    var body: some View {
+        PageGrid(model: setup.model, manager: setup.manager, columns: PageGridLayout.columns(for: width),
+                 onlyBookmarks: setup.onlyBookmarks, selects: true,
+                 startSelecting: { setup.manager.startSelecting(with: $0) }, didGo: setup.close)
+            .tint(ChromeColor.accent)
+            .safeAreaInset(edge: .bottom, spacing: 0) { actions }
+    }
 
     private var actions: some View {
-        ZStack {
+        let manager = setup.manager
+        return ZStack {
             if let ids = manager.ticks?.ids {
-                PageActionBar(model: model, manager: manager, ids: ids) { isMove in
-                    transfer = PageTransfer(pages: ids, isMove: isMove)
+                PageActionBar(model: setup.model, manager: manager, ids: ids) { isMove in
+                    setup.send(PageTransfer(pages: ids, isMove: isMove))
                 }
                 .slides(from: .bottom)
             }
@@ -200,42 +221,30 @@ struct PageGrid: View {
     let onlyBookmarks: Bool
     /// Whether pages can be ticked here.
     let selects: Bool
-    let startSelecting: (PageID) -> Void
-    let didGo: () -> Void
+    let startSelecting: @MainActor (PageID) -> Void
+    let didGo: @MainActor () -> Void
     @State private var sheet: ChromeSheet?
     @State private var transfer: PageTransfer?
     @State private var chosen: PageID?
     @State private var isNaming = false
     @State private var title = ""
-
-    private var ticks: PageTicks? { selects ? manager.ticks : nil }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let pages = model.document.shownPages(onlyBookmarks: onlyBookmarks)
+        let setup = PageGridSetup(model: model, manager: manager, columns: columns, onlyBookmarks: onlyBookmarks,
+                                  selects: selects, startSelecting: startSelecting, didGo: didGo,
+                                  show: { sheet = $0 }, send: { transfer = $0 }, name: { name($0) })
         let current = model.document.currentPageID
-        let ratio = PageGridLayout.slotRatio(for: pages)
-        ScrollViewReader { scroll in
-            ScrollView {
-                if pages.isEmpty {
-                    Text("No bookmarked pages").foregroundStyle(ChromeColor.quiet).padding(.top, 40)
+        let scrolling = reduceMotion ? Motion.reduced : Motion.standard
+        ScrollViewReader { @Sendable scroll in
+            ScrollView { PageCells(setup: setup) }
+                // Keeps up with page turns, scrolling no further than needed.
+                .onChange(of: current) { _, id in
+                    if let id { withAnimation(scrolling) { scroll.scrollTo(id) } }
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: PageGridLayout.spacing,
-                                                             alignment: .top), count: columns),
-                          spacing: PageGridLayout.spacing) {
-                    ForEach(pages) { cell($0, slotRatio: ratio, isCurrent: $0.id == current) }
-                }
-                .padding(PageGridLayout.padding)
-                .motion(Motion.standard, value: pages.map(\.id))
-                .motion(Motion.standard, value: ratio)
-            }
-            // Keeps up with page turns, scrolling no further than needed.
-            .onChange(of: current) { _, id in
-                if let id { Motion.perform(Motion.standard) { scroll.scrollTo(id) } }
-            }
-            .onAppear { if let current { scroll.scrollTo(current, anchor: .center) } }
+                .onAppear { if let current { scroll.scrollTo(current, anchor: .center) } }
         }
         .overlay(alignment: .bottom) { PageNoticeBar(model: model, manager: manager) }
-        .onChange(of: pages.map(\.id)) { _, shown in if selects { manager.keepTicks(shown) } }
         .sheet(item: $sheet) { ChromeSheetView(model: model, sheet: $0) }
         .sheet(item: $transfer) { PagePlacePicker(model: model, manager: manager, transfer: $0) }
         .alert("Outline title", isPresented: $isNaming, presenting: chosen) { id in
@@ -245,50 +254,110 @@ struct PageGrid: View {
         }
     }
 
-    private func cell(_ page: PageInfo, slotRatio: CGFloat, isCurrent: Bool) -> some View {
+    private func name(_ id: PageID) {
+        chosen = id
+        title = model.document.outline[id] ?? ""
+        isNaming = true
+    }
+}
+
+/// What the cells of a `PageGrid` need from it.
+private struct PageGridSetup: Sendable {
+    let model: EditorModel
+    let manager: PageManager
+    let columns: Int
+    let onlyBookmarks: Bool
+    let selects: Bool
+    let startSelecting: @MainActor (PageID) -> Void
+    let didGo: @MainActor () -> Void
+    let show: @MainActor (ChromeSheet) -> Void
+    let send: @MainActor (PageTransfer) -> Void
+    let name: @MainActor (PageID) -> Void
+}
+
+private struct PageCells: View {
+    let setup: PageGridSetup
+
+    nonisolated init(setup: PageGridSetup) { self.setup = setup }
+
+    var body: some View {
+        let pages = setup.model.document.shownPages(onlyBookmarks: setup.onlyBookmarks)
+        let ratio = PageGridLayout.slotRatio(for: pages)
+        let shared = setup
+        VStack(spacing: 0) {
+            if pages.isEmpty {
+                Text("No bookmarked pages").foregroundStyle(ChromeColor.quiet).padding(.top, 40)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: PageGridLayout.spacing,
+                                                         alignment: .top), count: setup.columns),
+                      spacing: PageGridLayout.spacing) {
+                ForEach(pages) { @Sendable page in PageCell(setup: shared, page: page, slotRatio: ratio) }
+            }
+            .padding(PageGridLayout.padding)
+            .motion(Motion.standard, value: pages.map(\.id))
+            .motion(Motion.standard, value: ratio)
+        }
+        .onChange(of: pages.map(\.id)) { _, shown in if shared.selects { shared.manager.keepTicks(shown) } }
+    }
+}
+
+private struct PageCell: View {
+    let setup: PageGridSetup
+    let page: PageInfo
+    let slotRatio: CGFloat
+
+    nonisolated init(setup: PageGridSetup, page: PageInfo, slotRatio: CGFloat) {
+        self.setup = setup
+        self.page = page
+        self.slotRatio = slotRatio
+    }
+
+    private var model: EditorModel { setup.model }
+    private var manager: PageManager { setup.manager }
+    private var ticks: PageTicks? { setup.selects ? manager.ticks : nil }
+
+    var body: some View {
         let number = (model.document.index(of: page.id) ?? 0) + 1
+        let isCurrent = page.id == model.document.currentPageID
         let isMarked = model.document.bookmarks.contains(page.id)
         let isTicked = ticks?.ids.contains(page.id)
-        return VStack(spacing: 5) {
+        VStack(spacing: 5) {
             PageTile(model: model, page: page, slotRatio: slotRatio, turns: manager.turns[page.id] ?? 0,
                      isCurrent: isCurrent, isMarked: isMarked, isTicked: isTicked)
             Text("\(number)").font(.footnote).foregroundStyle(isCurrent ? ChromeColor.accent : ChromeColor.quiet)
         }
         .contentShape(.rect)
-        .onTapGesture { tap(page.id) }
-        .contextMenu { menu(for: page, number: number, isMarked: isMarked) }
-        .draggable(page.id.rawValue.uuidString)
-        .dropDestination(for: String.self) { texts, _ in drop(texts.first, on: page.id) }
+        .onTapGesture { tap() }
+        .contextMenu { menu(number: number, isMarked: isMarked) }
+        .draggable(PageDrag.text(for: dragged))
+        .dropDestination(for: String.self) { texts, _ in drop(texts.first) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Page \(number)\(isMarked ? ", bookmarked" : "")")
         .accessibilityAddTraits(isTicked ?? isCurrent ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { tap(page.id) }
+        .accessibilityAction { tap() }
     }
 
     @ViewBuilder
-    private func menu(for page: PageInfo, number: Int, isMarked: Bool) -> some View {
+    private func menu(number: Int, isMarked: Bool) -> some View {
         let isOnlyPage = model.document.pages.count < 2
-        Button { sheet = .newPage(at: number - 1) } label: { Label("Add page before", chrome: .addPage) }
-        Button { sheet = .newPage(at: number) } label: { Label("Add page after", chrome: .addPage) }
+        let title = model.document.outline[page.id]
+        Button { setup.show(.newPage(at: number - 1)) } label: { Label("Add page before", chrome: .addPage) }
+        Button { setup.show(.newPage(at: number)) } label: { Label("Add page after", chrome: .addPage) }
         Divider()
         Button { manager.turn([page.id], in: model) } label: { Label("Turn right", page: .turn) }
         Button { model.duplicatePage(page.id) } label: { Label("Duplicate", chrome: .duplicate) }
-        Button { transfer = PageTransfer(pages: [page.id], isMove: false) } label: { Label("Copy to", page: .copy) }
-        Button { transfer = PageTransfer(pages: [page.id], isMove: true) } label: { Label("Move to", page: .move) }
+        Button { setup.send(PageTransfer(pages: [page.id], isMove: false)) } label: { Label("Copy to", page: .copy) }
+        Button { setup.send(PageTransfer(pages: [page.id], isMove: true)) } label: { Label("Move to", page: .move) }
             .disabled(isOnlyPage)
         if ticks == nil {
-            Button { startSelecting(page.id) } label: { Label("Select pages", page: .select) }
+            Button { setup.startSelecting(page.id) } label: { Label("Select pages", page: .select) }
         }
         Divider()
         Button { model.document.toggleBookmark(page.id) } label: {
             Label(isMarked ? "Remove bookmark" : "Bookmark", chrome: isMarked ? .bookmarked : .bookmark)
         }
-        Button {
-            chosen = page.id
-            title = model.document.outline[page.id] ?? ""
-            isNaming = true
-        } label: {
-            Label(model.document.outline[page.id] == nil ? "Add to outline" : "Rename in outline", chrome: .outline)
+        Button { setup.name(page.id) } label: {
+            Label(title == nil ? "Add to outline" : "Rename in outline", chrome: .outline)
         }
         Divider()
         // Asks nothing, because a message offers to undo it and the page can be recovered later.
@@ -296,23 +365,41 @@ struct PageGrid: View {
             .disabled(isOnlyPage)
     }
 
-    private func tap(_ id: PageID) {
+    private func tap() {
         if ticks != nil {
-            manager.toggle(id)
+            manager.toggle(page.id)
             return
         }
         guard !manager.justStopped else { return }
-        if let index = model.document.index(of: id) { model.goToPage(index) }
-        didGo()
+        if let index = model.document.index(of: page.id) { model.goToPage(index) }
+        setup.didGo()
     }
 
-    /// The dragged page takes the place of the one it is dropped on.
-    private func drop(_ text: String?, on target: PageID) -> Bool {
-        guard let raw = text.flatMap(UUID.init(uuidString:)), raw != target.rawValue,
-              model.document.index(of: PageID(raw)) != nil,
-              let index = model.document.index(of: target) else { return false }
-        model.movePage(PageID(raw), to: index)
-        return true
+    /// All ticked pages go along with one of them.
+    private var dragged: [PageID] {
+        guard let ids = ticks?.ids, ids.contains(page.id) else { return [page.id] }
+        return model.document.inOrder(ids)
+    }
+
+    /// The dragged pages take the place of this one.
+    private func drop(_ text: String?) -> Bool {
+        guard let text else { return false }
+        return model.movePages(Set(PageDrag.pages(in: text)), onto: page.id)
+    }
+}
+
+/// Dragged pages as text. The canvas knows the start of it and refuses them.
+@MainActor
+enum PageDrag {
+    static func text(for pages: [PageID]) -> String {
+        MediaTransfer.pagePrefix + pages.map(\.rawValue.uuidString).joined(separator: ",")
+    }
+
+    /// Empty for any other text.
+    static func pages(in text: String) -> [PageID] {
+        guard text.hasPrefix(MediaTransfer.pagePrefix) else { return [] }
+        return text.dropFirst(MediaTransfer.pagePrefix.count).split(separator: ",")
+            .compactMap { UUID(uuidString: String($0)).map { PageID($0) } }
     }
 }
 
@@ -323,23 +410,25 @@ private struct OutlineList: View {
     @State private var isNaming = false
     @State private var title = ""
 
-    private struct Entry: Identifiable {
-        let id: PageID
-        let index: Int
-        let title: String
-    }
-
-    private var entries: [Entry] {
+    private var entries: [OutlineEntry] {
         model.document.pages.enumerated().compactMap { index, page in
-            model.document.outline[page.id].map { Entry(id: page.id, index: index, title: $0) }
+            model.document.outline[page.id].map { OutlineEntry(id: page.id, index: index, title: $0) }
         }
     }
 
     var body: some View {
         let current = model.document.currentPageID
+        let owner = model
+        let open: @MainActor (OutlineEntry) -> Void = {
+            model.goToPage($0.index)
+            didGo()
+        }
+        let rename: @MainActor (PageID) -> Void = { name($0) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(entries) { row($0) }
+                ForEach(entries) { @Sendable entry in
+                    OutlineRow(model: owner, entry: entry, open: open, rename: rename)
+                }
                 if entries.isEmpty {
                     Text("Give pages a title to find them here.")
                         .font(.subheadline)
@@ -364,11 +453,35 @@ private struct OutlineList: View {
         }
     }
 
-    private func row(_ entry: Entry) -> some View {
-        Button {
-            model.goToPage(entry.index)
-            didGo()
-        } label: {
+    private func name(_ id: PageID) {
+        chosen = id
+        title = model.document.outline[id] ?? ""
+        isNaming = true
+    }
+}
+
+private struct OutlineEntry: Identifiable, Sendable {
+    let id: PageID
+    let index: Int
+    let title: String
+}
+
+private struct OutlineRow: View {
+    let model: EditorModel
+    let entry: OutlineEntry
+    let open: @MainActor (OutlineEntry) -> Void
+    let rename: @MainActor (PageID) -> Void
+
+    nonisolated init(model: EditorModel, entry: OutlineEntry, open: @escaping @MainActor (OutlineEntry) -> Void,
+                     rename: @escaping @MainActor (PageID) -> Void) {
+        self.model = model
+        self.entry = entry
+        self.open = open
+        self.rename = rename
+    }
+
+    var body: some View {
+        Button { open(entry) } label: {
             HStack {
                 Text(entry.title).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer()
@@ -379,16 +492,10 @@ private struct OutlineList: View {
             .contentShape(.rect)
         }
         .contextMenu {
-            Button { name(entry.id) } label: { Label("Rename", chrome: .rename) }
+            Button { rename(entry.id) } label: { Label("Rename", chrome: .rename) }
             Button(role: .destructive) { model.document.setOutline(nil, for: entry.id) } label: {
                 Label("Remove from outline", chrome: .trash)
             }
         }
-    }
-
-    private func name(_ id: PageID) {
-        chosen = id
-        title = model.document.outline[id] ?? ""
-        isNaming = true
     }
 }

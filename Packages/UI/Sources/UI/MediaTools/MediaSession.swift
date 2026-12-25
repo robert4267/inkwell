@@ -23,10 +23,34 @@ final class MediaSession {
     /// Shown by the overlays when something could not be read.
     var problem: String?
     static let deadLink = "The page behind this link is not in this notebook any more."
+    static let onlyFirstPage = "This PDF has more pages. Only the first one was added. For all of them, go to the library, press New, then Import."
+    static let undoLost = "The page has changed since, so earlier steps cannot be undone or redone."
+    static let pagesStay = "Drop pages inside the page panel to move them."
+    static let copiedHere = "You can paste this in Inkwell, but not in other apps."
+    static let pageFull = "This page is full. Please go on typing on another page."
+    static let textTooLong = "This text is too long for one page. Please paste it in parts."
+    static let noCamera = "Inkwell may not use the camera. You can allow it in Settings."
+    static let cannotShare = "This picture could not be shared or saved."
+    static func title(of problem: String) -> String {
+        switch problem {
+        case Self.deadLink: "No page to open"
+        case Self.onlyFirstPage: "First page added"
+        case Self.pagesStay: "This is a page"
+        case Self.undoLost: "Nothing to undo"
+        case Self.pageFull: "No more room"
+        case Self.copiedHere: "Copied in Inkwell only"
+        case Self.noCamera: "No camera"
+        case Self.cannotShare: "Could not share this"
+        default: "Could not add this"
+        }
+    }
     /// The newest short move on the page. Stays set when it is over.
     var motion: PageMotion?
-    /// Pictures chosen together that are still arriving.
-    @ObservationIgnored var batch: PlacedBatch?
+    /// Ready for the share sheet.
+    var sharing: SharedPicture?
+    @ObservationIgnored var isPreparingShare = false
+    /// Where the last thing went that was put in the middle of the view, and how many went there.
+    @ObservationIgnored fileprivate var spot: (page: PageID, middle: CGPoint, count: Int)?
     private(set) var textPresets: [TextStyle]
 
     @ObservationIgnored let stickers: StickerLibrary
@@ -59,6 +83,8 @@ final class MediaSession {
 struct TypingState: Equatable {
     var look: TextRun
     var list: ListKind?
+    /// Whether something undone in the text can come back.
+    var canRedo = false
 }
 
 /// Things the option pill and the selection menu do to the page.
@@ -248,6 +274,35 @@ extension EditorModel {
         replace(item.with(content: .shape(shape.withKind(kind))))
     }
 
+    /// The middle of the view, moved a little when something was put there before. One thing exactly on
+    /// top of another would look as if nothing happened.
+    private func freeSpot() -> CGPoint {
+        let middle = visibleCenter
+        let earlier = media.spot.flatMap { $0.page == page.id && $0.middle == middle ? $0.count : nil } ?? 0
+        media.spot = (page.id, middle, earlier + 1)
+        let shift = CGFloat(earlier % 10) * PlacedBatch.step
+        return CGPoint(x: middle.x + shift, y: middle.y + shift)
+    }
+
+    /// For things that are still arriving. In the middle of the view, or from `point` on, in page space.
+    func newBatch(at point: CGPoint? = nil) -> PlacedBatch { PlacedBatch(at: point ?? freeSpot(), on: page.id) }
+
+    /// Whether what has arrived can go where it was meant to. Says so when it cannot.
+    func stillTakes(_ batch: PlacedBatch) -> Bool {
+        if batch.page != page.id {
+            media.problem = "Another page was opened before this arrived. Please add it again."
+        } else if tools.isReadOnly {
+            media.problem = "This page is read only now. Turn that off and add it again."
+        } else {
+            return true
+        }
+        return false
+    }
+
+    func mentionPagesLeftOut(of asset: PageAsset) {
+        if ImageImport.leavesOutPages(asset) { media.problem = MediaSession.onlyFirstPage }
+    }
+
     /// Puts an image in the middle of the view, or around `point` in page space.
     @discardableResult
     func insert(_ asset: PageAsset, at point: CGPoint? = nil) -> ItemID? {
@@ -271,10 +326,15 @@ extension EditorModel {
         finishEditing()
         let center = point ?? visibleCenter, width = min(280, page.size.width * 0.8)
         let height = TextLayout.height(of: text, style: tools.text, width: width)
+        guard height <= page.size.height else {
+            media.problem = MediaSession.textTooLong
+            return nil
+        }
         let left = min(max(center.x - width / 2, 0), page.size.width - width)
         let top = min(max(center.y - height / 2, 0), max(0, page.size.height - height))
         let item = PageItem(frame: CGRect(x: left, y: top, width: width, height: height),
-                            content: .text(TextBox(text: text, style: tools.text)))
+                            content: .text(TextBox(text: text, style: tools.text,
+                                                    link: LinkText.address(in: text).map { ItemLink.url($0) })))
         insert(item)
         return item.id
     }
@@ -294,7 +354,7 @@ extension EditorModel {
         clearSelection()
         let source = sticker.page
         let all = PageSelection(strokes: source.strokes.map(\.id), items: source.items.map(\.id), bounds: .zero)
-        let center = visibleCenter
+        let center = freeSpot()
         let copy = LassoTool().duplicate(all, offset: CGVector(dx: center.x - source.size.width / 2,
                                                                dy: center.y - source.size.height / 2), in: source)
         let strokes = copy.edit.insertions.sorted { $0.index < $1.index }.map(\.stroke)
@@ -316,17 +376,54 @@ extension EditorModel {
     }
 }
 
+/// Pictures chosen together, which may take a while to arrive. Several of these can be under way at a time.
+@MainActor
+final class PictureImport {
+    private let model: EditorModel
+    private var batch: PlacedBatch
+    /// The page is gone, and the user knows.
+    private var isOver = false
+
+    /// Starts on the page that is open now.
+    init(into model: EditorModel) {
+        self.model = model
+        batch = model.newBatch()
+    }
+
+    /// Nil is a picture that could not be read.
+    func add(_ asset: PageAsset?) {
+        guard !isOver else { return }
+        guard let asset else {
+            model.media.problem = "This picture could not be read."
+            return
+        }
+        guard model.stillTakes(batch) else {
+            isOver = true
+            return
+        }
+        batch.add(model.insert(asset, at: batch.place))
+        model.mentionPagesLeftOut(of: asset)
+    }
+
+    func finish() { batch.finish(in: model) }
+}
+
 /// Several things added at once. Each lands a little further down and to the right, and at the
 /// end all of them are selected.
 @MainActor
 struct PlacedBatch {
-    private static let step: CGFloat = 16
+    static let step: CGFloat = 16
 
+    /// The page that was open at the start.
+    let page: PageID
     private(set) var place: CGPoint
     private var placed: [ItemID] = []
 
     /// `start` is in page space.
-    init(at start: CGPoint) { place = start }
+    init(at start: CGPoint, on page: PageID) {
+        place = start
+        self.page = page
+    }
 
     /// `id` is what was put at `place`. Nil when that failed.
     mutating func add(_ id: ItemID?) {

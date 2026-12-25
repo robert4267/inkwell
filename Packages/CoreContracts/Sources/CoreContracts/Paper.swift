@@ -124,13 +124,17 @@ public struct PaperTemplate: Hashable, Sendable, Codable {
     /// Nil picks a quiet colour that suits the background.
     public let lineColor: InkColor?
     public let asset: PageAsset?
+    /// Page of a PDF `asset`, from 1. Nil means 1, as in everything saved before build 43.
+    /// All pages of an imported PDF share one asset.
+    public let assetPage: Int?
 
     public init(kind: Kind, background: InkColor? = nil, lineColor: InkColor? = nil,
-                asset: PageAsset? = nil) {
+                asset: PageAsset? = nil, assetPage: Int? = nil) {
         self.kind = kind
         self.background = background
         self.lineColor = lineColor
         self.asset = asset
+        self.assetPage = assetPage
     }
 
     public static let blank = PaperTemplate(kind: .blank)

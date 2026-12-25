@@ -220,8 +220,9 @@ final class EditorModel {
         everyRenderer { $0.enqueuePage(page, change: .edited(edit)) }
     }
 
-    func undo() { step { $0.undo() } }
-    func redo() { step { $0.redo() } }
+    /// While someone types, what was typed last goes first.
+    func undo() { if media.editor?.undoTyping() != true { step { $0.undo() } } }
+    func redo() { if media.editor?.redoTyping() != true { step { $0.redo() } } }
 
     private func step(_ take: (inout UndoStack) -> [PageEdit]) {
         guard !tools.isReadOnly else { return }
@@ -230,8 +231,22 @@ final class EditorModel {
         clearSelection()
         // Leaving a new empty box is all there is to undo.
         if let fresh, !page.items.contains(where: { $0.id == fresh }) { return }
-        take(&undoStack).forEach(apply)
+        applySteps(take(&undoStack))
         refreshUndoState()
+    }
+
+    /// All of them or none. Steps made on another state of the page cannot be used, nor can those before them.
+    private func applySteps(_ edits: [PageEdit]) {
+        var result = page
+        for edit in edits {
+            guard result.canApply(edit) else {
+                undoStack = UndoStack()
+                media.problem = MediaSession.undoLost
+                return
+            }
+            result = result.applying(edit)
+        }
+        edits.forEach(apply)
     }
 
     private func refreshUndoState() {
@@ -300,11 +315,15 @@ final class EditorModel {
 
     // MARK: Text editing
 
+    /// Where the text was tapped to open it, in page space. The caret goes there.
+    @ObservationIgnored private(set) var editingPoint: CGPoint?
+
     /// The editor view shows the item from now on, so the renderer hides it.
-    func beginEditing(_ id: ItemID) {
+    func beginEditing(_ id: ItemID, at point: CGPoint? = nil) {
         guard editingItem != id else { return }
         finishEditing()
         clearSelection()
+        editingPoint = point
         editingItem = id
         syncHidden()
     }
@@ -466,11 +485,7 @@ final class EditorModel {
         perform(lasso.reorder(selection, toFront: toFront, in: page))
     }
 
-    /// Shared by all windows of the app.
-    private static var clipboard: PageDocument?
-    /// Tells whether something was copied in another app since.
-    private static var clipboardCount = 0
-    var canPaste: Bool { EditorModel.clipboard != nil }
+    var canPaste: Bool { PageClipboard.shared.page != nil }
 
     /// The chosen strokes and everything written on the chosen notes, which leaves together with them.
     func inkOf(_ selection: PageSelection) -> Set<StrokeID> {
@@ -482,12 +497,15 @@ final class EditorModel {
 
     func copySelection() {
         guard let selection else { return }
-        EditorModel.clipboardCount = UIPasteboard.general.changeCount
         EditorModel.pastes = nil
         let strokes = inkOf(selection), items = Set(selection.items)
-        EditorModel.clipboard = PageDocument(size: page.size,
-                                             items: page.items.filter { items.contains($0.id) },
-                                             strokes: page.strokes.filter { strokes.contains($0.id) })
+        let copied = PageDocument(size: page.size,
+                                  items: page.items.filter { items.contains($0.id) },
+                                  strokes: page.strokes.filter { strokes.contains($0.id) })
+        PageClipboard.shared.keep(copied)
+        Task {
+            if !(await PageClipboard.shared.sharePicture(of: copied)) { media.problem = MediaSession.copiedHere }
+        }
     }
 
     func cutSelection() {
@@ -499,8 +517,7 @@ final class EditorModel {
     func pasteNewest(at point: CGPoint? = nil) {
         guard !tools.isReadOnly else { return }
         let board = UIPasteboard.general
-        let isNewer = canPaste ? board.changeCount != EditorModel.clipboardCount : true
-        if isNewer, board.holdsMedia {
+        if !PageClipboard.shared.isNewest, board.holdsMedia {
             MediaTransfer.insert(board.itemProviders, into: self, at: point)
         } else {
             paste(at: point)
@@ -509,7 +526,7 @@ final class EditorModel {
 
     /// Pastes in the middle of the view, or around `point` in page space.
     func paste(at point: CGPoint? = nil) {
-        guard let source = EditorModel.clipboard else { return }
+        guard let source = PageClipboard.shared.page else { return }
         let all = lasso.refreshed(PageSelection(strokes: source.strokes.map(\.id), items: source.items.map(\.id),
                                                 bounds: .zero), in: source)
         guard !all.isEmpty else { return }
@@ -553,6 +570,8 @@ final class EditorModel {
         guard workspace.documents.contains(where: { $0 === closing }) else { return }
         if closing === document { finishEditing() }
         guard workspace.documents.count > 1 else {
+            // Another window may show the page next, and its undo steps must fit.
+            leavePage()
             closeLast?()
             return
         }
@@ -769,7 +788,7 @@ extension EditorModel: InkInputDelegate {
         }
         if phase == .cancelled {
             // It was the start of a gesture with two fingers, not an erasing.
-            undoStack.cancelGroup().forEach(apply)
+            applySteps(undoStack.cancelGroup())
             refreshUndoState()
             return
         }
@@ -921,6 +940,8 @@ extension EditorModel: InkInputDelegate {
         let wasEditing = editingItem != nil
         let item = tester.item(at: point, tolerance: tolerance)
         finishEditing()
+        // The lasso has to be able to select what it taps.
+        if tools.kind != .lasso, let item, tick(item, at: point) { return }
         // The first tap beside a text box only ends typing.
         if wasEditing, item == nil { return }
         switch tools.active {
@@ -930,13 +951,27 @@ extension EditorModel: InkInputDelegate {
         }
     }
 
+    /// Ticks the checkbox at `point`, or clears it. False when there is none.
+    private func tick(_ id: ItemID, at point: CGPoint) -> Bool {
+        guard let item = item(id), let box = item.textBox,
+              let start = TextLayout.checkbox(at: point, of: item, reach: 10 / camera.transform.zoom),
+              let edit = TextLists.tick(in: box.text, at: start) else { return false }
+        let new = item.withTextBox(box.applying([edit]))
+        if case .text = item.content {
+            replace(new.fittingText(minimumHeight: item.chosenHeight))
+        } else {
+            replace(new)
+        }
+        return true
+    }
+
     private func tapPointer(_ id: ItemID?, at point: CGPoint) {
         if let id, let item = item(id) {
             switch (tools.kind, item.content) {
-            case (.text, .text), (.stickyNote, .stickyNote): beginEditing(id)
+            case (.text, .text), (.stickyNote, .stickyNote): beginEditing(id, at: point)
             // A second tap on a selected shape types into it.
             case (.shapes, .shape(let shape)) where selection?.items == [id] && !shape.isConnector:
-                beginEditing(id)
+                beginEditing(id, at: point)
             default: select(items: [id])
             }
             return
@@ -985,7 +1020,12 @@ extension EditorModel: InkInputDelegate {
         return true
     }
 
-    private func follow(_ link: ItemLink) {
+    /// The link of what lies at `point`, in page space.
+    func link(at point: CGPoint) -> ItemLink? {
+        PageHitTester(page: page, index: index).link(at: point, tolerance: 10 / camera.transform.zoom)
+    }
+
+    func follow(_ link: ItemLink) {
         switch link {
         case .url(let url): openedURL = url
         case .page(let id):

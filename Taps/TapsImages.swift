@@ -116,6 +116,36 @@ final class TapsImages: TapCase {
         expect("no invisible picture is on the page") { $0.items == 0 }
     }
 
+    /// The paste button next to the picture sources knows at once what was copied here.
+    func testCopyAndPasteInTheImageTool() throws {
+        startWithPhoto()
+        tap("Copy")
+        tap("Paste")
+        expect("the copy is there and selected") { $0.kinds == ["image", "image"] && $0.selectedItems == 1 }
+        shoot("copied-picture")
+    }
+
+    func testPastePDFWithSeveralPages() throws {
+        defer { UIPasteboard.general.items = [] }
+        let sheet = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let pdf = UIGraphicsPDFRenderer(bounds: sheet).pdfData { context in
+            for _ in 0..<3 {
+                context.beginPage()
+                UIColor.systemTeal.setFill()
+                context.fill(sheet.insetBy(dx: 40, dy: 40))
+            }
+        }
+        UIPasteboard.general.setData(pdf, forPasteboardType: "com.adobe.pdf")
+        startInNotebook()
+        tap("Image")
+        tap("Paste")
+        let alert = app.alerts["First page added"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "the app says that the other pages are left out")
+        shoot("first-page-only")
+        if alert.exists { alert.buttons["OK"].tap() }
+        expect("the first page is a picture") { $0.kinds == ["image"] }
+    }
+
     // MARK: Cropping
 
     func testCropRectangle() throws {
@@ -216,6 +246,18 @@ final class TapsImages: TapCase {
         shoot("all-stickers")
         tap("Undo")
         expect("undo takes the last one away") { $0.items == count - 1 }
+    }
+
+    func testSameStickerTwiceShowsBoth() throws {
+        startInNotebook()
+        tap("Elements")
+        insertSticker(1, from: "Labels")
+        expect("one is there") { $0.items == 1 && $0.selectedItems == 1 }
+        let first = selectionFrame
+        insertSticker(1, from: "Labels")
+        expect("two are there") { $0.items == 2 && $0.selectedItems == 1 }
+        waitForFrame("the second lies beside the first") { $0.midX > first.midX + 8 && $0.midY > first.midY + 8 }
+        shoot("two-stickers")
     }
 
     func testOwnCollection() throws {

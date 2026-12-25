@@ -1,4 +1,5 @@
 import CoreContracts
+import CoreGraphics
 
 /// Undo and redo history for one page, stored as stroke deltas only.
 public struct UndoStack: Sendable {
@@ -92,6 +93,13 @@ public struct UndoStack: Sendable {
         redoSteps = redoSteps.map { Self.replacing(revised, in: $0) }
         openGroup = openGroup.map { $0.map { Self.replacing(revised, in: $0) } }
         trim()
+    }
+
+    /// Keeps the history of a page that was turned as a whole. `height` is that of the page before.
+    public mutating func turnPage(height: CGFloat) {
+        endGroup()
+        undoSteps = undoSteps.map { Step($0.edits.map { PageTurner.turned($0, height: height) }) }
+        redoSteps = redoSteps.map { Step($0.edits.map { PageTurner.turned($0, height: height) }) }
     }
 
     private mutating func push(_ edits: [PageEdit]) {

@@ -19,13 +19,49 @@ struct CropLayer: View {
 }
 
 struct CropEditor: View {
+    let item: PageItem
+    let image: ImageItem
+    let paper: Paper
+    /// Nil when cancelled.
+    let finish: @MainActor ([CGPoint]?) -> Void
+
+    var body: some View {
+        // Copies, because SwiftUI may run the closure on another thread.
+        let item = item, image = image, paper = paper, finish = finish
+        GeometryReader { @Sendable space in
+            SizedCropBoard(item: item, image: image, paper: paper, size: space.size, finish: finish)
+        }
+    }
+}
+
+/// Carries the size to the board, which keeps the state.
+private struct SizedCropBoard: View {
+    let item: PageItem
+    let image: ImageItem
+    let paper: Paper
+    let size: CGSize
+    let finish: @MainActor ([CGPoint]?) -> Void
+
+    nonisolated init(item: PageItem, image: ImageItem, paper: Paper, size: CGSize,
+                     finish: @escaping @MainActor ([CGPoint]?) -> Void) {
+        self.item = item
+        self.image = image
+        self.paper = paper
+        self.size = size
+        self.finish = finish
+    }
+
+    var body: some View { CropBoard(item: item, image: image, paper: paper, size: size, finish: finish) }
+}
+
+private struct CropBoard: View {
     enum Mode { case rectangle, freehand }
 
     let item: PageItem
     let image: ImageItem
     let paper: Paper
-    /// Nil when cancelled.
-    let finish: ([CGPoint]?) -> Void
+    let size: CGSize
+    let finish: @MainActor ([CGPoint]?) -> Void
 
     @State private var mode: Mode
     /// 0...1 across the image.
@@ -36,10 +72,11 @@ struct CropEditor: View {
 
     private static let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
 
-    init(item: PageItem, image: ImageItem, paper: Paper, finish: @escaping ([CGPoint]?) -> Void) {
+    init(item: PageItem, image: ImageItem, paper: Paper, size: CGSize, finish: @escaping @MainActor ([CGPoint]?) -> Void) {
         self.item = item
         self.image = image
         self.paper = paper
+        self.size = size
         self.finish = finish
         let bounds = CropMath.bounds(of: image.crop)
         let isBox = bounds.map { image.crop == CropMath.corners(of: $0) } ?? true
@@ -49,26 +86,24 @@ struct CropEditor: View {
     }
 
     var body: some View {
-        GeometryReader { space in
-            let area = CGRect(origin: .zero, size: space.size)
-                .inset(by: UIEdgeInsets(top: MenuPlacement.cropBarTop + 76, left: 32, bottom: 48, right: 32))
-            let place = CropMath.fit(item.frame.size, in: area)
-            ZStack {
-                Color.black.opacity(0.78)
-                CropPicture(item: item, asset: image.asset, place: place, paper: paper)
-                    .allowsHitTesting(false)
-                shade(place)
-                if mode == .rectangle { knobs(place) }
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag($0, in: place) }
-                .onEnded { _ in
-                    grabbed = nil
-                    isDrawing = false
-                })
-            .overlay(alignment: .top) { bar.padding(.top, MenuPlacement.cropBarTop) }
+        let area = CGRect(origin: .zero, size: size)
+            .inset(by: UIEdgeInsets(top: MenuPlacement.cropBarTop + 76, left: 32, bottom: 48, right: 32))
+        let place = CropMath.fit(item.frame.size, in: area)
+        ZStack {
+            Color.black.opacity(0.78)
+            CropPicture(item: item, asset: image.asset, place: place, paper: paper)
+                .allowsHitTesting(false)
+            shade(place)
+            if mode == .rectangle { knobs(place) }
         }
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { drag($0, in: place) }
+            .onEnded { _ in
+                grabbed = nil
+                isDrawing = false
+            })
+        .overlay(alignment: .top) { bar.padding(.top, MenuPlacement.cropBarTop) }
     }
 
     private var bar: some View {
@@ -136,12 +171,13 @@ struct CropEditor: View {
     }
 
     private func knobs(_ place: CGRect) -> some View {
-        ForEach(0..<4, id: \.self) { corner in
+        let corners = CropMath.corners(of: box).map { CropMath.place($0, in: place) }
+        return ForEach(0..<4, id: \.self) { @Sendable corner in
             Circle()
                 .fill(.white)
                 .frame(width: 16, height: 16)
                 .shadow(radius: 2)
-                .position(CropMath.place(CropMath.corners(of: box)[corner], in: place))
+                .position(corners[corner])
         }
         .allowsHitTesting(false)
     }

@@ -238,6 +238,14 @@ public final class ViewportController: NSObject {
         }
     }
 
+    /// Follows a finger on a view that lies over the canvas. Stops at the edges of the page.
+    public func scroll(by way: CGVector) {
+        guard geometry.isReady else { return }
+        finishTurn()
+        let offset = scrollView.contentOffset
+        move(zoom: scrollView.zoomScale, offset: CGPoint(x: offset.x - way.dx, y: offset.y - way.dy), animated: false)
+    }
+
     /// Turns the page as if it had been dragged. Returns false when there is none on that side.
     @discardableResult
     public func turnPage(_ direction: PageTurn, animated: Bool = true) -> Bool {

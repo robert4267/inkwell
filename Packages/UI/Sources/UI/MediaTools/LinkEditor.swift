@@ -15,7 +15,7 @@ struct LinkEditor: View {
             if current != nil {
                 Button("Remove link", role: .destructive) { set(nil) }.frame(minHeight: 44)
             }
-            Text("Links open in read-only mode.").font(.footnote).foregroundStyle(ChromeColor.quiet)
+            Text("To open a link, hold a finger on it, or tap it in read-only mode.").font(.footnote).foregroundStyle(ChromeColor.quiet)
         }
         .padding(16)
         .frame(width: 300)
@@ -39,9 +39,10 @@ struct LinkEditor: View {
     }
 
     private var pageMenu: some View {
-        Menu {
-            ForEach(Array(model.document.pages.enumerated()), id: \.element.id) { index, page in
-                Button("Page \(index + 1)") { set(.page(page.id)) }
+        let choose: @MainActor (PageID) -> Void = { set(.page($0)) }
+        return Menu {
+            ForEach(Array(model.document.pages.map(\.id).enumerated()), id: \.element) { @Sendable index, id in
+                LinkTarget(number: index + 1, id: id, choose: choose)
             }
         } label: {
             Label(pageTitle, systemImage: "doc").frame(minHeight: 44)
@@ -66,7 +67,30 @@ struct LinkEditor: View {
     }
 }
 
+/// A view of its own, because SwiftUI may call the closure of a `ForEach` off the main thread.
+private struct LinkTarget: View {
+    let number: Int
+    let id: PageID
+    let choose: @MainActor (PageID) -> Void
+
+    nonisolated init(number: Int, id: PageID, choose: @escaping @MainActor (PageID) -> Void) {
+        self.number = number
+        self.id = id
+        self.choose = choose
+    }
+
+    var body: some View { Button("Page \(number)") { choose(id) } }
+}
+
 enum LinkText {
+    /// When the whole text is one web address that says so itself. "notes.txt" alone does not.
+    static func address(in text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines), lower = text.lowercased()
+        guard !text.contains(where: \.isWhitespace),
+              ["http://", "https://", "www."].contains(where: { lower.hasPrefix($0) }) else { return nil }
+        return url(from: text)
+    }
+
     /// Accepts addresses typed without `https://`. Nil when it is no web or mail address.
     static func url(from text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)

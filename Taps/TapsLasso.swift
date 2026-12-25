@@ -164,7 +164,7 @@ final class TapsLasso: TapCase {
         openSelectionMore()
         shoot("more")
         tap("Link")
-        XCTAssertTrue(app.staticTexts["Links open in read-only mode."].waitForExistence(timeout: 5), "the link editor opens")
+        XCTAssertTrue(app.staticTexts["To open a link, hold a finger on it, or tap it in read-only mode."].waitForExistence(timeout: 5), "the link editor opens")
         closePopover()
         openSelectionMore()
         tap("Add to elements")

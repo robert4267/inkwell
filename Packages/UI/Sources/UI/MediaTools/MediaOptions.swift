@@ -56,12 +56,10 @@ private struct ShapeOptions: View {
 
     var body: some View {
         let look = self.look
-        ForEach(ShapeItem.Kind.allCases, id: \.self) { kind in
-            MediaButton(label: kind.name, symbol: kind.symbol, isOn: look.kind == kind) {
-                var settings = model.tools.shape
-                settings.kind = kind
-                model.send(.setShape(settings))
-            }
+        // Copies, because SwiftUI may run the closure on another thread.
+        let model = model, current = look.kind
+        ForEach(ShapeItem.Kind.allCases, id: \.self) { @Sendable kind in
+            ShapeKindButton(model: model, kind: kind, isOn: kind == current)
         }
         MediaDivider()
         MediaColorButton(label: "Line colour", color: look.color, isInk: true) { color in
@@ -79,19 +77,39 @@ private struct ShapeOptions: View {
         Menu {
             Picker("Thickness", selection: Binding(
                 get: { nearestWidth(to: look.width) }, set: { width in model.changeShapes { $0.width = width } })) {
-                    ForEach(Self.widths, id: \.self) { width in
+                    ForEach(Self.widths, id: \.self) { @Sendable width in
                         Text("\(Double(width).formatted()) pt").tag(width)
                     }
                 }
             Picker("Line", selection: Binding(
                 get: { look.pattern }, set: { pattern in model.changeShapes { $0.pattern = pattern } })) {
-                    ForEach(StrokePattern.allCases, id: \.self) { Text($0.mediaName).tag($0) }
+                    ForEach(StrokePattern.allCases, id: \.self) { @Sendable in Text($0.mediaName).tag($0) }
                 }
         } label: {
             MediaIcon(symbol: "lineweight")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Line thickness and dashes")
+    }
+}
+
+private struct ShapeKindButton: View {
+    let model: EditorModel
+    let kind: ShapeItem.Kind
+    let isOn: Bool
+
+    nonisolated init(model: EditorModel, kind: ShapeItem.Kind, isOn: Bool) {
+        self.model = model
+        self.kind = kind
+        self.isOn = isOn
+    }
+
+    var body: some View {
+        MediaButton(label: kind.name, symbol: kind.symbol, isOn: isOn) {
+            var settings = model.tools.shape
+            settings.kind = kind
+            model.send(.setShape(settings))
+        }
     }
 }
 
@@ -102,21 +120,36 @@ private struct ImageOptions: View {
     @State private var picksPhotos = false
     @State private var picksFiles = false
     @State private var takesPhoto = false
-    /// The page that was open when the pictures were chosen.
-    @State private var target: PageID?
+    /// Where the photo goes that is being taken.
+    @State private var photo: PictureImport?
 
     var body: some View {
         MediaButton(label: "Photos", symbol: "photo.on.rectangle") { picksPhotos = true }
             .modifier(PictureSources(picksPhotos: $picksPhotos, picksFiles: $picksFiles,
-                                     begin: { begin() }, finish: { finish() }, add: { add($0) }))
+                                     begin: {
+                                         let pictures = PictureImport(into: model)
+                                         return PictureReceiver(add: { pictures.add($0) }, finish: { pictures.finish() })
+                                     }))
         MediaButton(label: "Files", symbol: "folder") { picksFiles = true }
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            MediaButton(label: "Take photo", symbol: "camera") { takesPhoto = true }
+            MediaButton(label: "Take photo", symbol: "camera") {
+                guard !CameraAccess.isRefused else {
+                    model.media.problem = MediaSession.noCamera
+                    return
+                }
+                photo = PictureImport(into: model)
+                takesPhoto = true
+            }
                 .fullScreenCover(isPresented: $takesPhoto) {
-                    CameraPicker { photo in
+                    CameraPicker { taken in
                         takesPhoto = false
-                        guard let photo else { return }
-                        Task { await insert(photo) }
+                        guard let taken else {
+                            // The answer may have been given only now, to the question of the system.
+                            if CameraAccess.isRefused { model.media.problem = MediaSession.noCamera }
+                            return
+                        }
+                        let place = photo ?? PictureImport(into: model)
+                        Task { place.add(await ImageImport.prepare(taken)) }
                     }
                     .ignoresSafeArea()
                 }
@@ -126,34 +159,6 @@ private struct ImageOptions: View {
         MediaButton(label: "Crop", symbol: "crop") { model.media.cropping = image }
             .disabled(image == nil)
             .opacity(image == nil ? 0.35 : 1)
-    }
-
-    private func insert(_ photo: UIImage) async {
-        add(await ImageImport.prepare(photo))
-    }
-
-    // The batch lives in the session, because the pill may go away while pictures are read.
-    private func begin() {
-        model.media.batch = PlacedBatch(at: model.visibleCenter)
-        target = model.page.id
-    }
-
-    private func add(_ asset: PageAsset?) {
-        guard let asset else {
-            model.media.problem = "This picture could not be read."
-            return
-        }
-        guard target == model.page.id, !model.tools.isReadOnly else {
-            model.media.problem = "Another page was opened before the picture arrived. Please choose it again."
-            return
-        }
-        let id = model.insert(asset, at: model.media.batch?.place)
-        model.media.batch?.add(id)
-    }
-
-    private func finish() {
-        model.media.batch?.finish(in: model)
-        model.media.batch = nil
     }
 
     private var image: ItemID? {

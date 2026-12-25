@@ -3,25 +3,29 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Photo library and Files pickers. Calls `add` once per picture, with nil when one is unreadable,
-/// between `begin` and `finish`.
+/// Takes the pictures of one choice.
+@MainActor
+struct PictureReceiver {
+    /// Called once per picture, with nil when one is unreadable.
+    let add: (PageAsset?) -> Void
+    /// Called after the last one.
+    var finish: () -> Void = {}
+}
+
+/// Photo library and Files pickers. Asks for a new receiver after each choice.
 struct PictureSources: ViewModifier {
     @Binding var picksPhotos: Bool
     @Binding var picksFiles: Bool
     let largestSide: Int
-    let begin: () -> Void
-    let finish: () -> Void
-    let add: (PageAsset?) -> Void
+    let begin: @MainActor () -> PictureReceiver
     @State private var photos: [PhotosPickerItem] = []
 
     init(picksPhotos: Binding<Bool>, picksFiles: Binding<Bool>, largestSide: Int = ImageImport.largestSide,
-         begin: @escaping () -> Void = {}, finish: @escaping () -> Void = {}, add: @escaping (PageAsset?) -> Void) {
+         begin: @escaping @MainActor () -> PictureReceiver) {
         _picksPhotos = picksPhotos
         _picksFiles = picksFiles
         self.largestSide = largestSide
         self.begin = begin
-        self.finish = finish
-        self.add = add
     }
 
     func body(content: Content) -> some View {
@@ -37,26 +41,24 @@ struct PictureSources: ViewModifier {
                           allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let files): load(files)
-                case .failure: add(nil)
+                case .failure: begin().add(nil)
                 }
             }
     }
 
     private func load(_ photos: [PhotosPickerItem]) {
-        let side = largestSide, begin = self.begin, finish = self.finish, add = self.add
+        let side = largestSide, receiver = begin()
         Task { @MainActor in
-            begin()
-            for photo in photos { add(await ImageImport.prepare(photo, largestSide: side)) }
-            finish()
+            for photo in photos { receiver.add(await ImageImport.prepare(photo, largestSide: side)) }
+            receiver.finish()
         }
     }
 
     private func load(_ files: [URL]) {
-        let side = largestSide, begin = self.begin, finish = self.finish, add = self.add
+        let side = largestSide, receiver = begin()
         Task { @MainActor in
-            begin()
-            for file in files { add(await ImageImport.prepare(file, largestSide: side)) }
-            finish()
+            for file in files { receiver.add(await ImageImport.prepare(file, largestSide: side)) }
+            receiver.finish()
         }
     }
 }

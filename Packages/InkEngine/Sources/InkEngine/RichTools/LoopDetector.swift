@@ -17,10 +17,17 @@ public struct EncircledContent: Equatable, Sendable {
     }
 
     public func contains(_ point: CGPoint) -> Bool { WindingRegion(path)?.contains(point) ?? false }
+
+    /// Inside, or on the drawn line and up to `reach` from it.
+    public func contains(_ point: CGPoint, orWithin reach: CGFloat) -> Bool {
+        if contains(point) { return true }
+        let place = PlaneMath.vector(point), line = path.map { PlaneMath.vector($0) }
+        return zip(line, line.dropFirst()).contains { PlaneMath.distance(from: place, toSegment: $0, $1) <= Double(reach) }
+    }
 }
 
 public struct LoopDetector: Sendable {
-    /// A tap later than this after the loop was drawn is an ordinary tap. Seconds.
+    /// A touch that lands later than this after the loop was drawn is an ordinary one. Seconds.
     public static let tapWindow = 2.0
     /// Diagonal in page points. Smaller loops are letters.
     static let smallestLoop = 24.0

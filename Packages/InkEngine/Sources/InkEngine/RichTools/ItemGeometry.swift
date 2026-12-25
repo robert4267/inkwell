@@ -45,6 +45,23 @@ enum ItemGeometry {
         return localOutline(of: item).map { $0.applying(transform) }
     }
 
+    /// The drawn line of a shape in page space. A closed one ends where it starts.
+    static func centreline(of item: PageItem) -> [CGPoint] {
+        guard let ends = Self.ends(of: item) else {
+            let corners = outline(of: item)
+            return corners + corners.prefix(1)
+        }
+        guard case .shape(let shape) = item.content, shape.kind == .curvedArrow else { return [ends.start, ends.end] }
+        // The same bow as `ShapeGeometry` draws.
+        let dx = ends.end.x - ends.start.x, dy = ends.end.y - ends.start.y, bow: CGFloat = 0.35
+        let control = CGPoint(x: (ends.start.x + ends.end.x) / 2 + dy * bow, y: (ends.start.y + ends.end.y) / 2 - dx * bow)
+        return (0...24).map { i in
+            let t = CGFloat(i) / 24, s = 1 - t
+            return CGPoint(x: s * s * ends.start.x + 2 * s * t * control.x + t * t * ends.end.x,
+                           y: s * s * ends.start.y + 2 * s * t * control.y + t * t * ends.end.y)
+        }
+    }
+
     /// Outline before rotation. Not for connectors.
     static func localOutline(of item: PageItem) -> [CGPoint] {
         var corners = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]

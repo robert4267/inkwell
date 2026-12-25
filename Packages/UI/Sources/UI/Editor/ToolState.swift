@@ -161,7 +161,10 @@ struct ToolState: Equatable, Sendable {
         case .toggleEraser: switchTo(kind == .eraser ? previousKind : .eraser)
         case .finishedErasing: if kind == .eraser, eraser.autoDeselect { switchTo(previousKind) }
         case .setLasso(let settings): lasso = settings
-        case .setText(let style): text = style
+        case .setText(let style):
+            text = style
+            // The spacing of printed lines belongs to the text on them, not to new boxes.
+            text.lineHeight = nil
         case .setShape(let settings): shape = settings
         case .setNoteColor(let color): noteColor = color
         case .setLaser(let settings): laser = settings
@@ -229,6 +232,7 @@ extension ToolState: Codable {
         read(.eraser, &eraser)
         read(.lasso, &lasso)
         read(.text, &text)
+        text.lineHeight = nil
         read(.shape, &shape)
         read(.noteColor, &noteColor)
         read(.laser, &laser)

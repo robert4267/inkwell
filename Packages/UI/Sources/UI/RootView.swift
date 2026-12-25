@@ -64,13 +64,13 @@ public struct RootView: View {
 }
 
 private struct LibraryProblems: ViewModifier {
-    @Bindable var library: LibraryModel
+    let library: LibraryModel
 
     func body(content: Content) -> some View {
-        content.alert("Inkwell", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(library.problem ?? "")
+        content.background {
+            ProblemAlert(problem: library.problem) { library.problem = nil }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }

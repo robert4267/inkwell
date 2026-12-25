@@ -47,9 +47,37 @@ targets:
         UIViewControllerBasedStatusBarAppearance: false
         UIStatusBarStyle: UIStatusBarStyleLightContent
         NSCameraUsageDescription: Inkwell uses the camera when you take a photo for a page.
+        # Without this the app is stopped when "Save Image" is chosen in a share sheet.
+        NSPhotoLibraryAddUsageDescription: Inkwell adds a picture to your photos when you choose to save it there.
         NSFaceIDUsageDescription: Inkwell uses Face ID to open notebooks you have locked.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # What the Files app and share sheets can open with Inkwell. GoodNotes has no public type of its own.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: GoodNotes document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [app.inkwell.goodnotes]
+          - CFBundleTypeName: Inkwell backup
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [app.inkwell.backup]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: app.inkwell.goodnotes
+            UTTypeDescription: GoodNotes document
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [goodnotes]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.inkwell.backup
+            UTTypeDescription: Inkwell backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [inkwellbackup]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UISupportedInterfaceOrientations~ipad:

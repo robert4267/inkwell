@@ -134,6 +134,9 @@ struct SelectionMenu: View {
         Menu {
             Button("Bring to front", systemImage: "square.3.layers.3d.top.filled") { model.reorderSelection(toFront: true) }
             Button("Send to back", systemImage: "square.3.layers.3d.bottom.filled") { model.reorderSelection(toFront: false) }
+            if let link = model.singleItem?.textBox?.link {
+                Button("Open link", systemImage: "arrow.up.forward.square") { model.follow(link) }
+            }
             if model.singleItem?.holdsText == true {
                 Button("Link", systemImage: "link") { linksItem = true }
             }

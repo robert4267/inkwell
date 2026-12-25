@@ -81,7 +81,7 @@ final class TapsText: TapCase {
         expect("typing goes on in one box") { $0.items == 1 && $0.isEditingText }
         finish()
         expect("the box stays") { $0.items == 1 && $0.kinds == ["text"] }
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         expectText("Hello")
         box.typeText(" again")
         expectText("Hello again")
@@ -89,14 +89,14 @@ final class TapsText: TapCase {
         expect("it is still the same box") { $0.items == 1 }
 
         // Emptying a box takes it away.
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11))
         expectText("")
         finish()
         expect("an emptied box goes away") { $0.items == 0 }
         tap("Undo")
         expect("undo brings the emptied box back") { $0.items == 1 }
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         expectText("Hello again")
     }
 
@@ -117,15 +117,49 @@ final class TapsText: TapCase {
         expect("one undo takes the new box away, not only its letters") { $0.items == 0 }
         tap("Redo")
         expect("redo brings the box back") { $0.items == 1 }
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         expectText("Hello")
         finish()
 
         place(0.2, 0.6)
         box.typeText("Second")
         tap("Undo")
-        expect("undo while typing leaves no invisible box") { !$0.isEditingText && $0.items == 1 }
+        expect("undo while typing takes back letters and goes on typing") { $0.isEditingText && $0.items == 2 }
+        waitUntil("letters are gone") { box.exists && typed != "Second" }
+        tap("Redo")
+        expectText("Second")
+        for _ in 0..<12 where (try? state.isEditingText) == true { tap("Undo") }
+        expect("when all letters are gone, undo leaves no invisible box") { !$0.isEditingText && $0.items == 1 }
         shoot("undone")
+    }
+
+    func testUndoOfALook() {
+        startTyping("Hello")
+        tap("Larger")
+        XCTAssertTrue(app.staticTexts["18 pt"].waitForExistence(timeout: 3))
+        tap("Undo")
+        XCTAssertTrue(app.staticTexts["16 pt"].waitForExistence(timeout: 3), "undo takes back the size")
+        expectText("Hello")
+        tap("Redo")
+        XCTAssertTrue(app.staticTexts["18 pt"].waitForExistence(timeout: 3), "redo brings the size back")
+    }
+
+    func testCaretGoesWhereTheTextIsTapped() {
+        startTyping("mmmmmmmmmm")
+        finish()
+        // Just inside the left edge of the text.
+        place(0.215, 0.3)
+        box.typeText("X")
+        waitUntil("the letter is not at the end") { typed.contains("X") && !typed.hasSuffix("X") }
+    }
+
+    func testTheOpenTextCanBeScrolled() throws {
+        startTyping("one\ntwo\nthree\nfour")
+        let before = box.frame.minY
+        let start = box.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.2))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        waitUntil("the page follows the finger") { box.frame.minY < before - 30 }
+        expect("typing goes on") { $0.isEditingText }
     }
 
     // MARK: The text bar
@@ -153,7 +187,7 @@ final class TapsText: TapCase {
         waitForEditor()
         expect("the box was saved") { $0.items == 1 }
         tap("Text")
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         expectText("Hello")
         XCTAssertTrue(app.staticTexts["18 pt"].exists, "the size was saved")
         XCTAssertEqual(app.buttons["Font"].firstMatch.value as? String, "Georgia", "the font was saved")
@@ -186,7 +220,7 @@ final class TapsText: TapCase {
         restart()
         waitForEditor()
         tap("Text")
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         expectText("plain strong")
         // The caret is at the end.
         expectOn("Bold", true)
@@ -297,6 +331,12 @@ final class TapsText: TapCase {
         tap("Link")
         tap("Remove link")
         expectOn("Link", false)
+        finish()
+        // Without opening the text.
+        onPage(0.2, 0.3).withOffset(CGVector(dx: 11 * zoom, dy: 0)).tap()
+        expect("a tap on the box does not open the text") { !$0.isEditingText && $0.items == 1 }
+        place(0.55, 0.3)
+        expectText("\u{2713} milk")
     }
 
     // MARK: Size and place
@@ -359,7 +399,7 @@ final class TapsText: TapCase {
         waitForEditor()
         expect("the unfinished text was saved") { $0.items == 1 }
         tap("Text")
-        place(0.23, 0.3)
+        place(0.55, 0.3)
         expectText("Saved")
         box.typeText(" more")
         XCTAssertTrue(shown("Undo").isEnabled, "typing can be undone right after a restart")

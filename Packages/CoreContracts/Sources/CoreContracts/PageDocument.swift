@@ -41,6 +41,19 @@ public struct PageDocument: Identifiable, Equatable, Sendable, Codable {
                             items: newItems, strokes: result)
     }
 
+    /// Whether `edit` was made against a page like this one, so that `applying` it is safe.
+    public func canApply(_ edit: PageEdit) -> Bool {
+        func fits(_ removed: [Int], _ inserted: [Int], count: Int) -> Bool {
+            guard Set(removed).count == removed.count else { return false }
+            let left = count - removed.count
+            return inserted.sorted().enumerated().allSatisfy { $0.element >= 0 && $0.element <= left + $0.offset }
+        }
+        return edit.removals.allSatisfy { strokes.indices.contains($0.index) && strokes[$0.index].id == $0.stroke.id }
+            && edit.itemRemovals.allSatisfy { items.indices.contains($0.index) && items[$0.index].id == $0.item.id }
+            && fits(edit.removals.map(\.index), edit.insertions.map(\.index), count: strokes.count)
+            && fits(edit.itemRemovals.map(\.index), edit.itemInsertions.map(\.index), count: items.count)
+    }
+
     /// The edit that puts `stroke` on top.
     public func appending(_ stroke: Stroke) -> PageEdit {
         PageEdit(insertions: [.init(index: strokes.count, stroke: stroke)])

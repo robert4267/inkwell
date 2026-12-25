@@ -60,12 +60,21 @@ final class TextEditingView: UIView, UITextViewDelegate {
     private var typed: (run: TextRun, range: NSRange)?
     private var sharpening: Task<Void, Never>?
     private var isFinished = false
+    /// What the text was before typing.
+    private let original: String
+    /// Where the page was tapped to open the text, in page space.
+    private let openedAt: CGPoint?
+    private let pan = UIPanGestureRecognizer()
+    /// Middle of the fingers of a pinch on the text.
+    private var pinchPlace: CGPoint?
 
     init(model: EditorModel, item: PageItem) {
         self.model = model
         paper = model.page.paper
         draft = Self.prepared(item, style: model.tools.text)
         minimumHeight = draft.chosenHeight
+        original = item.textBox?.text ?? ""
+        openedAt = model.editingPoint
         let area = BackdropRenderer().extent(of: item)
         ink = model.page.strokes.filter { $0.bounds?.intersects(area) == true }
         super.init(frame: .zero)
@@ -79,6 +88,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         layer.addSublayer(outline)
         setUpTextView()
         setUpKeyboardProbe()
+        setUpMoving()
         model.commitEditor = { [weak self] in self?.commit() }
     }
 
@@ -115,6 +125,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         textView.tintColor = .mediaAccent
         textView.accessibilityLabel = "Text"
         textView.onFinish = { [weak self] in self?.model.finishEditing() }
+        textView.onLook = { [weak self] key in self?.toggleLook(key) }
         addSubview(textView)
         addSubview(boxTarget)
         boxTarget.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(boxTapped)))
@@ -146,6 +157,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
             guard let self, !self.isFinished, self.window != nil else { return }
             self.model.media.draft = self.draft
             self.model.media.editor = self
+            if let place = self.openedAt { self.putCaret(at: place) }
             self.report()
             self.textView.becomeFirstResponder()
         }
@@ -157,6 +169,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         guard !isFinished else { return }
         self.camera = camera
         if let new, new.id == draft.id, new != draft {
+            keepForUndo()
             draft = fitted(new)
             model.keepDraft(draft)
         }
@@ -252,6 +265,50 @@ final class TextEditingView: UIView, UITextViewDelegate {
         for child in view.subviews { setScale(scale, of: child) }
     }
 
+    // MARK: Moving the page
+
+    /// The open text covers the canvas, so fingers on it have to move the page from here.
+    private func setUpMoving() {
+        pan.addTarget(self, action: #selector(panned))
+        pan.maximumNumberOfTouches = 1
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
+        for recognizer in [pan, pinch] {
+            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            addGestureRecognizer(recognizer)
+        }
+    }
+
+    @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+        let way = recognizer.translation(in: self)
+        recognizer.setTranslation(.zero, in: self)
+        guard recognizer.state == .began || recognizer.state == .changed else { return }
+        model.viewport.scroll(by: CGVector(dx: way.x, dy: way.y))
+    }
+
+    @objc private func pinched(_ recognizer: UIPinchGestureRecognizer) {
+        let place = recognizer.location(in: self), scale = recognizer.scale
+        recognizer.scale = 1
+        // With one finger left the middle jumps.
+        guard recognizer.state == .began || recognizer.state == .changed, recognizer.numberOfTouches > 1 else {
+            pinchPlace = nil
+            return
+        }
+        if let old = pinchPlace { model.viewport.scroll(by: CGVector(dx: place.x - old.x, dy: place.y - old.y)) }
+        pinchPlace = place
+        model.viewport.setZoom(model.viewport.zoom * scale, around: place, animated: false)
+    }
+
+    /// The caret and the ends of a selection can be dragged themselves.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard recognizer === pan, textView.isFirstResponder, let range = textView.selectedTextRange else {
+            return super.gestureRecognizerShouldBegin(recognizer)
+        }
+        let place = recognizer.location(in: textView), reach = 24 / max(camera.zoom, 0.01)
+        return ![range.start, range.end].contains {
+            textView.caretRect(for: $0).insetBy(dx: -reach, dy: -reach).contains(place)
+        }
+    }
+
     // MARK: Keyboard
 
     private func keyboardMoved() {
@@ -274,7 +331,90 @@ final class TextEditingView: UIView, UITextViewDelegate {
         model.viewport.reveal(caret.offsetBy(dx: textArea.minX, dy: textArea.minY).applying(draft.rotationTransform))
     }
 
+    /// `point` is in page space.
+    private func putCaret(at point: CGPoint) {
+        let flat = point.applying(draft.rotationTransform.inverted())
+        guard let place = textView.closestPosition(to: CGPoint(x: flat.x - textArea.minX, y: flat.y - textArea.minY))
+        else { return }
+        textView.selectedRange = NSRange(location: textView.offset(from: textView.beginningOfDocument, to: place), length: 0)
+    }
+
+    // MARK: Undo
+
+    /// Takes back the last thing done in this text. False when there is nothing left.
+    func undoTyping() -> Bool {
+        guard !isFinished, let manager = textView.undoManager, manager.canUndo else { return false }
+        manager.undo()
+        finishStep()
+        return true
+    }
+
+    func redoTyping() -> Bool {
+        guard !isFinished, let manager = textView.undoManager, manager.canRedo else { return false }
+        manager.redo()
+        finishStep()
+        return true
+    }
+
+    private func finishStep() {
+        if textView.text != draft.textBox?.text { textChanged() }
+        report()
+        revealCaret()
+    }
+
+    /// Makes the change of look that follows a step of its own. The text view does this only for letters.
+    private func keepForUndo() {
+        guard let manager = textView.undoManager else { return }
+        let old = draft
+        manager.beginUndoGrouping()
+        manager.registerUndo(withTarget: self) { $0.restore(old) }
+        manager.endUndoGrouping()
+    }
+
+    private func restore(_ old: PageItem) {
+        guard !isFinished, let box = old.textBox else { return }
+        // Undoing this is redo.
+        keepForUndo()
+        draft = fitted(old.withTextBox(box.with(text: textView.text ?? "")))
+        model.media.draft = draft
+        model.keepDraft(draft)
+        applyStyle()
+        place()
+        reportSoon()
+    }
+
+    /// While undo is still running, it does not know yet whether there is something to redo.
+    private func reportSoon() { Task { [weak self] in self?.report() } }
+
     // MARK: Typing
+
+    /// Whether the text still ends on the page after `edit`, or gets no lower than it was.
+    private func fits(_ edit: TextEdit) -> Bool {
+        guard case .text(let box) = draft.content, draft.rotation == 0, !edit.text.isEmpty,
+              NSMaxRange(edit.range) <= box.text.utf16.count else { return true }
+        let end = model.page.size.height
+        // One letter makes at most one more line, so most of them need no measuring.
+        if edit.text.utf16.count == 1, draft.frame.maxY + TextLayout.lineHeight(for: box.style) * 2 < end { return true }
+        let new = onPage(fitted(draft.withTextBox(box.applying([edit]))))
+        return new.frame.maxY <= max(end, draft.frame.maxY) + 0.5
+    }
+
+    private func sayPageIsFull() {
+        if model.media.problem == nil { model.media.problem = MediaSession.pageFull }
+    }
+
+    /// Puts pasted text at the caret or over the selection. False when typing is over.
+    func insert(_ text: String) -> Bool {
+        guard !isFinished else { return false }
+        let edit = TextEdit(range: textView.selectedRange, text: text)
+        guard fits(edit) else {
+            sayPageIsFull()
+            return true
+        }
+        perform([edit], selecting: NSRange(location: edit.range.location + text.utf16.count, length: 0))
+        textChanged()
+        return true
+    }
 
     func textViewDidChange(_ textView: UITextView) {
         if !isEditingText { textChanged() }
@@ -284,12 +424,19 @@ final class TextEditingView: UIView, UITextViewDelegate {
         guard !isEditingText, !isFinished, window != nil else { return }
         if chosen?.caret != textView.selectedRange.location || textView.selectedRange.length > 0 { chosen = nil }
         report()
+        // Arrow keys can move it out of sight.
+        if textView.selectedRange.length == 0 { revealCaret() }
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        let isPlain = !isEditingText && textView.markedTextRange == nil
+        let listEdit = isPlain && text == "\n" ? TextLists.newLine(in: textView.text ?? "", at: range) : nil
+        if isPlain, !fits(listEdit ?? TextEdit(range: range, text: text)) {
+            sayPageIsFull()
+            return false
+        }
         typed = isEditingText ? nil : typingRun.map { ($0, NSRange(location: range.location, length: text.utf16.count)) }
-        guard text == "\n", !isEditingText, textView.markedTextRange == nil,
-              let edit = TextLists.newLine(in: textView.text ?? "", at: range) else { return true }
+        guard let edit = listEdit else { return true }
         perform([edit], selecting: NSRange(location: edit.range.location + edit.text.utf16.count, length: 0))
         textChanged()
         return false
@@ -324,6 +471,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         model.media.draft = draft
         model.keepDraft(draft)
         report()
+        if isUndoing { reportSoon() }
         place()
         revealCaret()
     }
@@ -389,6 +537,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
             report()
             return true
         }
+        keepForUndo()
         var changed: [(range: NSRange, run: TextRun)] = []
         textView.textStorage.enumerateAttribute(.textRun, in: range) { value, part, _ in
             var run = value as? TextRun ?? TextRun(box.style)
@@ -401,6 +550,17 @@ final class TextEditingView: UIView, UITextViewDelegate {
         textView.textStorage.endEditing()
         textChanged()
         return true
+    }
+
+    /// Command with B, I or U.
+    private func toggleLook(_ key: String) {
+        let look = model.currentLook
+        switch key {
+        case "b": model.changeLook(.bold(!look.isBold))
+        case "i": model.changeLook(.italic(!look.isItalic))
+        case "u": model.changeLook(.underlined(!look.isUnderlined))
+        default: break
+        }
     }
 
     /// Like `dress`, for a range that may cover several paragraphs.
@@ -430,7 +590,8 @@ final class TextEditingView: UIView, UITextViewDelegate {
                 look = all
             }
         }
-        let new = TypingState(look: look ?? typingRun ?? TextRun(box.style), list: TextLists.kind(in: text, at: selection))
+        let new = TypingState(look: look ?? typingRun ?? TextRun(box.style), list: TextLists.kind(in: text, at: selection),
+                              canRedo: textView.undoManager?.canRedo == true)
         if model.media.typing != new { model.media.typing = new }
     }
 
@@ -476,6 +637,7 @@ final class TextEditingView: UIView, UITextViewDelegate {
         // Accepts a pending autocorrection, which may change the text once more.
         textView.resignFirstResponder()
         isFinished = true
+        textView.undoManager?.removeAllActions(withTarget: self)
         sharpening?.cancel()
         model.commitEditor = nil
         model.media.editor = nil
@@ -486,6 +648,10 @@ final class TextEditingView: UIView, UITextViewDelegate {
         let box = draft.textBox
         if case .shape = draft.content, box?.text.isEmpty != false, box?.link == nil {
             draft = draft.withTextBox(nil)
+        }
+        if case .text(let box) = draft.content, box.link == nil, box.text != original,
+           let url = LinkText.address(in: box.text) {
+            draft = draft.withTextBox(box.with(link: .url(url)))
         }
         model.finishEditing(with: draft)
     }
@@ -508,13 +674,15 @@ final class PageTextView: UITextView {
     }
 
     var onFinish: (() -> Void)?
+    /// Gets the letter pressed together with Command.
+    var onLook: ((String) -> Void)?
 
     override var keyCommands: [UIKeyCommand]? {
         let commands = [
             UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoTyping)),
             UIKeyCommand(input: "z", modifierFlags: [.command, .shift], action: #selector(redoTyping)),
             UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(finishTyping)),
-        ]
+        ] + ["b", "i", "u"].map { UIKeyCommand(input: $0, modifierFlags: .command, action: #selector(lookPressed)) }
         for command in commands { command.wantsPriorityOverSystemBehavior = true }
         return commands
     }
@@ -522,6 +690,7 @@ final class PageTextView: UITextView {
     @objc private func undoTyping() { if undoManager?.canUndo == true { undoManager?.undo() } }
     @objc private func redoTyping() { if undoManager?.canRedo == true { undoManager?.redo() } }
     @objc private func finishTyping() { onFinish?() }
+    @objc private func lookPressed(_ command: UIKeyCommand) { if let key = command.input { onLook?(key) } }
 }
 
 /// Tells when layout moved it. Used to follow the keyboard guide.

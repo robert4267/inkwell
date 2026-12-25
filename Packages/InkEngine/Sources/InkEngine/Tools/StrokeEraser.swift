@@ -39,7 +39,22 @@ public struct StrokeEraser: StrokeErasing {
             }
             shift += pieces.count - 1
         }
-        return PageEdit(removals: removals, insertions: insertions)
+        let shapes = Self.shapes(on: page, touchedBy: eraser, settings)
+        guard !shapes.isEmpty else { return PageEdit(removals: removals, insertions: insertions) }
+        // Arrows that held on to a shape let go of it.
+        let rest = ItemEditor.delete(items: shapes, strokes: [], in: page)
+        return PageEdit(removals: removals, insertions: insertions,
+                        itemRemovals: rest.itemRemovals, itemInsertions: rest.itemInsertions)
+    }
+
+    /// Shapes cannot be cut, so only the eraser for whole strokes takes them.
+    private static func shapes(on page: PageDocument, touchedBy eraser: SweptEraser,
+                               _ settings: EraserSettings) -> Set<ItemID> {
+        guard settings.mode == .stroke, settings.target == .everything else { return [] }
+        return Set(page.items.filter { item in
+            guard case .shape(let shape) = item.content else { return false }
+            return eraser.touches(ItemGeometry.centreline(of: item), width: shape.width)
+        }.map(\.id))
     }
 
     private static func canErase(_ tool: InkTool, _ settings: EraserSettings) -> Bool {

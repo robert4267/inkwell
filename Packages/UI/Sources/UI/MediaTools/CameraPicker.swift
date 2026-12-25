@@ -1,5 +1,14 @@
+import AVFoundation
 import SwiftUI
 import UIKit
+
+enum CameraAccess {
+    /// The user said no, or may not decide. Nobody was asked yet when this is false.
+    static var isRefused: Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        return status == .denied || status == .restricted
+    }
+}
 
 /// The system camera for one photo. Only where there is a camera.
 struct CameraPicker: UIViewControllerRepresentable {

@@ -38,7 +38,7 @@ struct TextOptions: View {
             Picker("Font", selection: Binding(
                 get: { style.fontFamily }, set: { family in model.changeTextStyle { $0.fontFamily = family } })) {
                     Text("System").tag(String?.none)
-                    ForEach(Self.families, id: \.self) { Text($0).tag(String?.some($0)) }
+                    ForEach(Self.families, id: \.self) { @Sendable in Text($0).tag(String?.some($0)) }
                 }
         } label: {
             MediaTextLabel(text: style.fontFamily ?? "System")
@@ -72,11 +72,10 @@ struct TextOptions: View {
     }
 
     private var listMenu: some View {
-        let current = model.currentList
+        let model = model, current = model.currentList
         return Menu {
-            ForEach(ListKind.allCases, id: \.self) { kind in
-                Toggle(kind.name, systemImage: kind.symbol, isOn: Binding(
-                    get: { current == kind }, set: { _ in model.toggleList(kind) }))
+            ForEach(ListKind.allCases, id: \.self) { @Sendable kind in
+                ListChoice(model: model, kind: kind, isOn: current == kind)
             }
         } label: {
             MediaIcon(symbol: (current ?? .bullets).symbol)
@@ -139,6 +138,24 @@ struct TextOptions: View {
                 LinkEditor(model: model).presentationCompactAdaptation(.popover)
             }
         if model.tools.kind == .text { MediaPasteButton(model: model) }
+    }
+}
+
+// SwiftUI may call the closure of a `ForEach` off the main thread, so rows are views of their own.
+
+private struct ListChoice: View {
+    let model: EditorModel
+    let kind: ListKind
+    let isOn: Bool
+
+    nonisolated init(model: EditorModel, kind: ListKind, isOn: Bool) {
+        self.model = model
+        self.kind = kind
+        self.isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(kind.name, systemImage: kind.symbol, isOn: Binding(get: { isOn }, set: { _ in model.toggleList(kind) }))
     }
 }
 
@@ -210,23 +227,35 @@ private struct BoxStyleEditor: View {
     }
 
     private func presets(_ style: TextStyle) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let model = model
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Presets").font(.subheadline).foregroundStyle(ChromeColor.quiet)
                 Spacer()
-                Button("Save current") { model.media.savePreset(style) }.frame(minHeight: 44)
+                Button("Save current") { model.media.savePreset(style.asPreset) }.frame(minHeight: 44)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(model.media.textPresets, id: \.self) { presetButton($0) }
+                    ForEach(model.media.textPresets, id: \.self) { @Sendable in PresetButton(model: model, preset: $0) }
                 }
             }
         }
     }
 
-    private func presetButton(_ preset: TextStyle) -> some View {
+}
+
+private struct PresetButton: View {
+    let model: EditorModel
+    let preset: TextStyle
+
+    nonisolated init(model: EditorModel, preset: TextStyle) {
+        self.model = model
+        self.preset = preset
+    }
+
+    var body: some View {
         Button {
-            model.changeTextStyle { $0 = preset }
+            model.changeTextStyle { $0.take(preset) }
         } label: {
             // The picture itself takes no touches.
             PresetSample(style: preset).contentShape(.rect)
@@ -237,6 +266,23 @@ private struct BoxStyleEditor: View {
         }
         .accessibilityLabel("Preset")
         .accessibilityValue("\(preset.fontFamily ?? "System"), \(TextSizes.label(preset.size)) pt")
+    }
+}
+
+extension TextStyle {
+    /// Without the line spacing that text on printed lines has.
+    var asPreset: TextStyle {
+        var preset = self
+        preset.lineHeight = nil
+        return preset
+    }
+
+    /// Text on printed lines stays on them.
+    mutating func take(_ preset: TextStyle) {
+        let old = self
+        self = preset
+        lineHeight = old.lineHeight
+        if old.lineHeight != nil { padding = old.padding }
     }
 }
 

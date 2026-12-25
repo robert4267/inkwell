@@ -11,7 +11,14 @@ struct ElementOptions: View {
     private var library: StickerLibrary { model.media.stickers }
 
     var body: some View {
-        ForEach(library.collections) { collectionButton($0) }
+        // Copies, because SwiftUI may run the closure on another thread.
+        let model = model, opened = open
+        let show: @MainActor (UUID) -> Void = { open = $0 }
+        let hide: @MainActor (UUID) -> Void = { if open == $0 { open = nil } }
+        ForEach(library.collections) { @Sendable collection in
+            CollectionButton(model: model, id: collection.id, name: collection.name,
+                             isOpen: opened == collection.id, show: show, hide: hide)
+        }
         MediaButton(label: "New collection", symbol: "plus") {
             name = ""
             isNaming = true
@@ -22,13 +29,32 @@ struct ElementOptions: View {
             Button("Create") { library.addCollection(named: name) }
         }
     }
+}
 
-    private func collectionButton(_ collection: StickerCollection) -> some View {
-        let id = collection.id
-        return Button { open = id } label: { MediaTextLabel(text: collection.name, isOn: open == id) }
+private struct CollectionButton: View {
+    let model: EditorModel
+    let id: UUID
+    let name: String
+    let isOpen: Bool
+    let show: @MainActor (UUID) -> Void
+    /// Does nothing when another one is open.
+    let hide: @MainActor (UUID) -> Void
+
+    nonisolated init(model: EditorModel, id: UUID, name: String, isOpen: Bool,
+                     show: @escaping @MainActor (UUID) -> Void, hide: @escaping @MainActor (UUID) -> Void) {
+        self.model = model
+        self.id = id
+        self.name = name
+        self.isOpen = isOpen
+        self.show = show
+        self.hide = hide
+    }
+
+    var body: some View {
+        Button { show(id) } label: { MediaTextLabel(text: name, isOn: isOpen) }
             .buttonStyle(.plain)
-            .popover(isPresented: Binding(get: { open == id }, set: { if !$0, open == id { open = nil } })) {
-                StickerPicker(model: model, id: id) { open = nil }
+            .popover(isPresented: Binding(get: { isOpen }, set: { if !$0 { hide(id) } })) {
+                StickerPicker(model: model, id: id) { hide(id) }
                     .presentationCompactAdaptation(.popover)
             }
     }
@@ -37,10 +63,11 @@ struct ElementOptions: View {
 private struct StickerPicker: View {
     let model: EditorModel
     let id: UUID
-    let close: () -> Void
+    let close: @MainActor () -> Void
     @State private var isRenaming = false
     @State private var isDeleting = false
-    @State private var isUnreadable = false
+    /// About the last picture that was added.
+    @State private var notice: String?
     @State private var name = ""
     @State private var picksPhotos = false
     @State private var picksFiles = false
@@ -50,14 +77,15 @@ private struct StickerPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            if isUnreadable { warning("A picture could not be read.") }
+            if let notice { warning(notice) }
+            if let damage = library.damage { warning(damage) }
             if library.saveFailed { warning("The last change could not be saved.") }
             grid
         }
         .padding(16)
         .frame(width: 320, height: 340, alignment: .top)
         .modifier(PictureSources(picksPhotos: $picksPhotos, picksFiles: $picksFiles,
-                                 largestSide: ImageImport.stickerSide) { add($0) })
+                                 largestSide: ImageImport.stickerSide) { PictureReceiver(add: { add($0) }) })
         .alert("Rename collection", isPresented: $isRenaming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -74,10 +102,10 @@ private struct StickerPicker: View {
 
     private func add(_ asset: PageAsset?) {
         guard let asset, let sticker = Sticker(asset) else {
-            isUnreadable = true
+            notice = "A picture could not be read."
             return
         }
-        isUnreadable = false
+        notice = ImageImport.leavesOutPages(asset) ? "Only the first page of the PDF was added." : nil
         library.add(sticker, to: id)
     }
 
@@ -124,17 +152,35 @@ private struct StickerPicker: View {
             ContentUnavailableView("No stickers yet", systemImage: "star",
                                    description: Text("Add a photo, a file or something you selected."))
         } else {
+            let model = model, id = id, close = close
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 8)], spacing: 8) {
-                    ForEach(Array(stickers.enumerated()), id: \.element.id) { index, sticker in
-                        cell(sticker, number: index + 1)
+                    ForEach(Array(stickers.enumerated()), id: \.element.id) { @Sendable index, sticker in
+                        StickerCell(model: model, collection: id, sticker: sticker, number: index + 1, close: close)
                     }
                 }
             }
         }
     }
+}
 
-    private func cell(_ sticker: Sticker, number: Int) -> some View {
+private struct StickerCell: View {
+    let model: EditorModel
+    let collection: UUID
+    let sticker: Sticker
+    let number: Int
+    let close: @MainActor () -> Void
+
+    nonisolated init(model: EditorModel, collection: UUID, sticker: Sticker, number: Int,
+                     close: @escaping @MainActor () -> Void) {
+        self.model = model
+        self.collection = collection
+        self.sticker = sticker
+        self.number = number
+        self.close = close
+    }
+
+    var body: some View {
         Button {
             model.insert(sticker)
             close()
@@ -149,7 +195,9 @@ private struct StickerPicker: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Delete", systemImage: "trash", role: .destructive) { library.remove(sticker.id, from: id) }
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                model.media.stickers.remove(sticker.id, from: collection)
+            }
         }
         .accessibilityLabel("Sticker \(number)")
     }
@@ -160,10 +208,10 @@ struct PictureThumbnail: View {
     let picture: ItemPicture
 
     var body: some View {
-        GeometryReader { space in
-            PictureBoardHost(picture: picture, camera: Self.camera(for: picture.extent, in: space.size))
-        }
-        .allowsHitTesting(false)
+        // A copy, because SwiftUI may run the closure on another thread.
+        let picture = picture
+        GeometryReader { @Sendable space in FittedPicture(picture: picture, size: space.size) }
+            .allowsHitTesting(false)
     }
 
     /// Centred, and at most twice the size on the page.
@@ -172,6 +220,20 @@ struct PictureThumbnail: View {
         let zoom = min(size.width / extent.width, size.height / extent.height, 2)
         return PageTransform(zoom: zoom, origin: CGPoint(x: size.width / 2 - extent.midX * zoom,
                                                          y: size.height / 2 - extent.midY * zoom))
+    }
+}
+
+private struct FittedPicture: View {
+    let picture: ItemPicture
+    let size: CGSize
+
+    nonisolated init(picture: ItemPicture, size: CGSize) {
+        self.picture = picture
+        self.size = size
+    }
+
+    var body: some View {
+        PictureBoardHost(picture: picture, camera: PictureThumbnail.camera(for: picture.extent, in: size))
     }
 }
 

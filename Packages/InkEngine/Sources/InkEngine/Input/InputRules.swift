@@ -31,6 +31,9 @@ struct TapDetector: Sendable {
     func isTap(at time: TimeInterval) -> Bool {
         !hasMoved && time - startTime <= Self.maximumDuration
     }
+
+    /// As long as a finger has to rest for the menu.
+    func isHold(at time: TimeInterval) -> Bool { !hasMoved && time - startTime >= 0.5 }
 }
 
 /// Notices a pencil resting at the end of a stroke. Works in view points.

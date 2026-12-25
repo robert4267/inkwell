@@ -297,6 +297,8 @@ public final class InputCoordinator: NSObject {
             unsentTrace = nil
             if tap.isTap(at: touch.timestamp), touch.type != .pencil || pencilTaps {
                 delegate?.inkInput(didTapAt: transform.toPage(tap.start))
+            } else if pencilTaps, tap.isHold(at: touch.timestamp) {
+                delegate?.inkInput(didRequest: .showPageMenu(at: transform.toPage(tap.start)))
             } else {
                 delegate?.inkInput(didTrace: all, phase: .began)
                 delegate?.inkInput(didTrace: [], phase: .ended)

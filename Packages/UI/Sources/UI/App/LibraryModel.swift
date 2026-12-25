@@ -1,5 +1,6 @@
 import CoreContracts
 import CoreGraphics
+import DocumentStore
 import Foundation
 import LocalAuthentication
 import Observation
@@ -240,22 +241,38 @@ final class LibraryModel {
 
     /// Nil when it cannot be opened, which is reported.
     func document(for id: NotebookID) async -> EditorDocument? {
-        if let open = documents[id] { return open }
+        if let open = documents[id] {
+            guard let owner = owners[id], owner.window == nil else { return open }
+            // Its window was closed without a word. What was typed last and the undo steps never reached the
+            // document, but the session knows every change.
+            owners[id] = nil
+            return keep(open.session, of: id, title: notebook(id)?.title ?? open.title)
+        }
         await saving?.value
         guard let info = notebook(id) else { return nil }
         do {
             let session = try await store.open(id)
+            if let store = store as? NotebookStore, await store.takeRebuilt(id) {
+                problem = """
+                    The list of pages of \u{201C}\(info.title)\u{201D} was damaged, so it was made anew. The pages are \
+                    here, but their order may be different, deleted pages may be back, and bookmarks and titles are gone.
+                    """
+            }
             // Someone else may have opened it while this waited.
             if let open = documents[id] { return open }
-            let document = EditorDocument(id: id, title: info.title, session: session)
-            document.didRename = { [weak self] title in self?.change(id) { $0.title = title } }
-            document.didChange = { [weak self] in self?.noteChange(in: id) }
-            documents[id] = document
-            return document
+            return keep(session, of: id, title: info.title)
         } catch {
             problem = "\u{201C}\(info.title)\u{201D} could not be opened. \(error.localizedDescription)"
             return nil
         }
+    }
+
+    private func keep(_ session: any NotebookSession, of id: NotebookID, title: String) -> EditorDocument {
+        let document = EditorDocument(id: id, title: title, session: session)
+        document.didRename = { [weak self] title in self?.change(id) { $0.title = title } }
+        document.didChange = { [weak self] in self?.noteChange(in: id) }
+        documents[id] = document
+        return document
     }
 
     /// A notebook is open in one window at a time. The window that had it closes its tab.
@@ -313,7 +330,11 @@ final class LibraryModel {
             }
         }
         // What is not on disk stays in memory for the next try.
-        for id in Array(documents.keys) where owners[id] == nil && !unsaved.contains(id) { documents[id] = nil }
+        // A window that was closed never said that it let go.
+        for id in Array(documents.keys) where owners[id]?.window == nil && !unsaved.contains(id) {
+            documents[id] = nil
+            owners[id] = nil
+        }
     }
 
     // MARK: Lock

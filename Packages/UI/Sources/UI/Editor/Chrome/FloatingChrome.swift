@@ -71,7 +71,7 @@ private struct UndoPill: View {
                 .disabled(model.tools.isReadOnly || (!model.canUndo && model.editingItem == nil))
                 .accessibilityLabel("Undo")
             Button { model.redo() } label: { PillIcon(icon: .redo) }
-                .disabled(model.tools.isReadOnly || !model.canRedo)
+                .disabled(model.tools.isReadOnly || (!model.canRedo && model.media.typing?.canRedo != true))
                 .accessibilityLabel("Redo")
         }
         .buttonStyle(ChromeButtonStyle())
