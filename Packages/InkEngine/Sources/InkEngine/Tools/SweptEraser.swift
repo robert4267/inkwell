@@ -36,6 +36,16 @@ struct SweptEraser {
         return zip(nodes, nodes.dropFirst()).contains { touches($0, $1) }
     }
 
+    /// Whether the eraser overlaps a line of this width.
+    func touches(_ line: [CGPoint], width: CGFloat) -> Bool {
+        let points = line.map { PlaneMath.vector($0) }, margin = Double(width) / 2
+        return zip(points, points.dropFirst()).contains { a, b in
+            near(a, b, margin: margin) && capsules.contains {
+                $0.isNear(a, b, margin: margin) && $0.distance(to: a, b) <= radius + margin
+            }
+        }
+    }
+
     /// Stretches of the centreline inside the eraser, sorted and merged. Positions count
     /// nodes: 2.5 is halfway between nodes 2 and 3.
     func coveredRanges(of nodes: [InkNode]) -> [ClosedRange<Double>] {
@@ -98,6 +108,14 @@ private struct EraserCapsule {
         let top = min(start.y, end.y) - reach, bottom = max(start.y, end.y) + reach
         guard min(a.x, b.x) <= right, max(a.x, b.x) >= left else { return false }
         return min(a.y, b.y) <= bottom && max(a.y, b.y) >= top
+    }
+
+    /// From the middle of the eraser's path to segment a-b.
+    func distance(to a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double {
+        if PlaneMath.segmentsCross(a, b, start, end) { return 0 }
+        // Segments that do not cross are closest at one of their four ends.
+        return min(min(PlaneMath.distance(from: a, toSegment: start, end), PlaneMath.distance(from: b, toSegment: start, end)),
+                   min(PlaneMath.distance(from: start, toSegment: a, b), PlaneMath.distance(from: end, toSegment: a, b)))
     }
 
     /// The part of segment a-b inside the capsule, as fractions of the segment.

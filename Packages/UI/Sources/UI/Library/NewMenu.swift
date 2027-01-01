@@ -10,8 +10,11 @@ struct NewButton: View {
     let state: LibraryState
     @State private var isOpen = false
     @State private var waiting: Task<Void, Never>?
-    /// Runs once the menu is gone, because a sheet cannot open while it closes.
-    @State private var chosen: (@MainActor () -> Void)?
+    /// When the finger came down, and when it came down for the second time.
+    @State private var pressed: ContinuousClock.Instant?
+    @State private var pressedAgain: ContinuousClock.Instant?
+    @State private var waitingSince = ContinuousClock.now
+    @State private var anchor = WindowAnchor()
 
     var body: some View {
         Button(action: tap) {
@@ -26,28 +29,44 @@ struct NewButton: View {
             .background(Color(red: 0.122, green: 0.471, blue: 0.784), in: .rect(cornerRadius: 10))
             .contentShape(.rect)
         }
-        .buttonStyle(ChromeButtonStyle())
+        .buttonStyle(PressStyle(pressed: press))
         .fixedSize()
         .accessibilityLabel("New")
         .accessibilityHint("Tap twice quickly for a QuickNote")
+        .background { WindowReader(anchor: anchor).accessibilityHidden(true) }
         .popover(isPresented: $isOpen) {
             PopoverBody(width: 272) { NewMenu(state: state, choose: choose) }
-                .onDisappear {
-                    chosen?()
-                    chosen = nil
-                }
+        }
+    }
+
+    /// The time for a second tap runs from here, so that the menu opens sooner after a long press.
+    private func press() {
+        let now = ContinuousClock.now
+        // News of the first press that comes late is no second one.
+        if let waiting, waitingSince.duration(to: now) > .milliseconds(40) {
+            waiting.cancel()
+            self.waiting = nil
+            pressedAgain = now
+        } else {
+            pressed = now
         }
     }
 
     private func tap() {
-        if let waiting {
-            waiting.cancel()
-            self.waiting = nil
+        let now = ContinuousClock.now
+        let isSecond = waiting != nil || (pressedAgain.map { $0.duration(to: now) < .seconds(1) } ?? false)
+        let held = pressed?.duration(to: now) ?? .zero
+        pressed = nil
+        pressedAgain = nil
+        if isSecond {
+            waiting?.cancel()
+            waiting = nil
             state.createQuickNote()
             return
         }
+        waitingSince = now
         waiting = Task {
-            try? await Task.sleep(for: Self.secondTapWait)
+            try? await Task.sleep(for: max(.zero, Self.secondTapWait - held))
             guard !Task.isCancelled else { return }
             waiting = nil
             isOpen = true
@@ -55,8 +74,22 @@ struct NewButton: View {
     }
 
     private func choose(_ action: @escaping @MainActor () -> Void) {
-        chosen = action
         isOpen = false
+        Task {
+            // Nothing else can open while the menu is still closing.
+            await anchor.waitUntilFree()
+            action()
+        }
+    }
+}
+
+/// Looks like the other buttons, and tells when the finger comes down.
+private struct PressStyle: ButtonStyle {
+    let pressed: @MainActor () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        ChromeButtonStyle().makeBody(configuration: configuration)
+            .onChange(of: configuration.isPressed) { _, isDown in if isDown { pressed() } }
     }
 }
 
@@ -73,23 +106,19 @@ private struct NewMenu: View {
             row("Import", .importFile) { state.pickFile(for: .anything) }
             row("Image", .picture) { state.isPickingPhoto = true }
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                row("Take photo", .camera) { state.isTakingPhoto = true }
+                row("Take photo", .camera) { state.takePhoto() }
             }
-            Divider().padding(.vertical, 6)
-            row("Scan documents", .scan, later: "with PDFs") {}
-            row("Quick record", .record, later: "with audio") {}
         }
         .padding(-6)
     }
 
-    private func row(_ title: String, _ icon: LibraryIcon, later: String? = nil,
+    private func row(_ title: String, _ icon: LibraryIcon,
                      action: @escaping @MainActor () -> Void) -> some View {
         Button { choose(action) } label: {
             HStack(spacing: 12) {
                 icon.image.frame(width: 26)
                 Text(title)
                 Spacer(minLength: 0)
-                if let later { Text(later).font(.footnote).foregroundStyle(ChromeColor.quiet) }
             }
             .foregroundStyle(ChromeColor.ink)
             .padding(.horizontal, 6)
@@ -97,7 +126,6 @@ private struct NewMenu: View {
             .contentShape(.rect)
         }
         .buttonStyle(ChromeButtonStyle())
-        .disabled(later != nil)
     }
 }
 
@@ -113,13 +141,16 @@ struct NewPictures: ViewModifier {
             .onChange(of: photo) { _, chosen in
                 guard let chosen else { return }
                 photo = nil
-                Task { state.createNotebook(with: await ImageImport.prepare(chosen)) }
+                Task { await state.createNotebook { await ImageImport.prepare(chosen) } }
             }
-            .fullScreenCover(isPresented: $state.isTakingPhoto) {
+            .fullScreenCover(isPresented: $state.isTakingPhoto, onDismiss: {
+                // iPadOS asks inside the camera, and the answer may have been no.
+                if CameraAccess.isRefused { state.question = .cameraRefused }
+            }) {
                 CameraPicker { taken in
                     state.isTakingPhoto = false
                     guard let taken else { return }
-                    Task { state.createNotebook(with: await ImageImport.prepare(taken)) }
+                    Task { await state.createNotebook { await ImageImport.prepare(taken) } }
                 }
                 .ignoresSafeArea()
             }

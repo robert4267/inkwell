@@ -36,6 +36,9 @@ enum EditorDemo {
             model.addPage(paper: Paper(template: PaperTemplate(kind: .weeklyPlanner)))
             model.goToPage(0)
             model.showsPagePanel = true
+        case "many":
+            let paper = Paper(template: PaperTemplate(kind: .cornell))
+            model.document.insert((1..<45).map { _ in PageDocument(size: model.page.size, paper: paper) }, at: 1)
         case "manage":
             for kind in [PaperTemplate.Kind.cornell, .weeklyPlanner, .cornellDotted] {
                 model.addPage(paper: Paper(template: PaperTemplate(kind: kind)))

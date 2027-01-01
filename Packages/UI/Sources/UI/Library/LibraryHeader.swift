@@ -44,6 +44,8 @@ struct LibraryHeader: View {
         .padding(.vertical, 8)
     }
 
+    private var isFiltered: Bool { state.filter != .everything }
+
     private var title: String {
         if let selection = state.selection { return selection.isEmpty ? "Select" : "\(selection.count) selected" }
         return folder?.name ?? state.tab.rawValue
@@ -53,28 +55,27 @@ struct LibraryHeader: View {
 
     @ViewBuilder
     private var leading: some View {
+        Button {
+            if isWide { state.hidesSidebar.toggle() } else { state.isSidebarOpen = true }
+        } label: { HeaderIcon(icon: .sidebar) }
+            .buttonStyle(ChromeButtonStyle())
+            .accessibilityLabel("Show or hide the sidebar")
         if let folder {
             Button { Motion.perform(Motion.quick) { state.show(folder.parent) } } label: { HeaderIcon(icon: .back) }
                 .buttonStyle(ChromeButtonStyle())
                 .accessibilityLabel("Back")
                 .modifier(DropTarget(state: state, target: folder.parent))
-        } else {
-            Button {
-                if isWide { state.hidesSidebar.toggle() } else { state.isSidebarOpen = true }
-            } label: { HeaderIcon(icon: .sidebar) }
-                .buttonStyle(ChromeButtonStyle())
-                .accessibilityLabel("Show or hide the sidebar")
         }
     }
 
     /// The folders around this one. Things can be dropped on each of them.
     private var path: some View {
-        ScrollView(.horizontal) {
+        let state = state
+        return ScrollView(.horizontal) {
             HStack(spacing: 0) {
-                step("Documents", nil)
-                ForEach(state.library.path(to: folder?.parent)) { outer in
-                    LibraryIcon.next.image.font(.caption2).foregroundStyle(ChromeColor.quiet).accessibilityHidden(true)
-                    step(outer.name, outer.id)
+                PathStep(state: state, name: "Documents", target: nil)
+                ForEach(state.library.path(to: folder?.parent)) { @Sendable outer in
+                    PathStep(state: state, name: outer.name, target: outer.id)
                 }
             }
         }
@@ -84,20 +85,6 @@ struct LibraryHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func step(_ name: String, _ target: FolderID?) -> some View {
-        Button { Motion.perform(Motion.quick) { state.show(target) } } label: {
-            Text(name)
-                .font(.subheadline)
-                .foregroundStyle(ChromeColor.accent)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(ChromeButtonStyle())
-        .modifier(DropTarget(state: state, target: target))
-    }
-
     // MARK: Right
 
     @ViewBuilder
@@ -105,19 +92,22 @@ struct LibraryHeader: View {
         @Bindable var state = state
         Menu {
             Picker("Sort by", selection: $state.sort) {
-                ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
+                ForEach(LibrarySort.allCases) { @Sendable sort in Text(sort.title).tag(sort) }
+            }
+            Picker("Show", selection: $state.filter) {
+                ForEach(LibraryFilter.allCases) { @Sendable filter in Text(filter.rawValue).tag(filter) }
             }
         } label: {
             HStack(spacing: 6) {
                 LibraryIcon.sort.image.font(.footnote)
-                Text(state.sort.title).lineLimit(1)
+                Text(isFiltered ? "\(state.sort.title) \u{00B7} \(state.filter.rawValue)" : state.sort.title).lineLimit(1)
             }
             .foregroundStyle(ChromeColor.accent)
             .padding(.horizontal, 8)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
-        .accessibilityLabel("Sort by \(state.sort.title)")
+        .accessibilityLabel(isFiltered ? "Sort by \(state.sort.title), showing \(state.filter.rawValue)" : "Sort by \(state.sort.title)")
         HStack(spacing: 0) {
             style("Grid", .grid, isList: false)
             style("List", .list, isList: true)
@@ -147,6 +137,39 @@ struct LibraryHeader: View {
         }
         .accessibilityLabel(state.selection?.count == state.entries.count ? "Select none" : "Select all")
         LibraryTextButton(title: "Done", isBold: true) { state.selection = nil }
+    }
+}
+
+/// A folder around the open one, with the arrow that leads to it.
+private struct PathStep: View {
+    let state: LibraryState
+    let name: String
+    /// Nil is the top level.
+    let target: FolderID?
+
+    nonisolated init(state: LibraryState, name: String, target: FolderID?) {
+        self.state = state
+        self.name = name
+        self.target = target
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if target != nil {
+                LibraryIcon.next.image.font(.caption2).foregroundStyle(ChromeColor.quiet).accessibilityHidden(true)
+            }
+            Button { Motion.perform(Motion.quick) { state.show(target) } } label: {
+                Text(name)
+                    .font(.subheadline)
+                    .foregroundStyle(ChromeColor.accent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(ChromeButtonStyle())
+            .modifier(DropTarget(state: state, target: target))
+        }
     }
 }
 

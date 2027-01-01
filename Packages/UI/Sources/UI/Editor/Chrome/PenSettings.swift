@@ -106,7 +106,7 @@ struct PenPreview: View {
     let model: EditorModel
     let style: InkStyle
     @State private var image: UIImage?
-    /// Stays the same, so the thumbnail cache holds one picture instead of one per change.
+    /// Stays the same for as long as the settings are open.
     @State private var pageID = PageID()
 
     private struct Request: Equatable {

@@ -14,7 +14,7 @@ final class ChromeAdditionsTests: XCTestCase {
         for i in all.indices {
             for j in all.indices where j > i { XCTAssertGreaterThanOrEqual(gap(all[i], all[j]), 44, "\(i) and \(j)") }
         }
-        for inner in PaletteLayout.offsets(count: ToolState.maxQuickColors, radius: PaletteLayout.innerRadius) {
+        for inner in PaletteLayout.offsets(count: PaletteLayout.maxColors, radius: PaletteLayout.innerRadius) {
             for outer in all { XCTAssertGreaterThanOrEqual(gap(inner, outer), 44) }
         }
     }

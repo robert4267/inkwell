@@ -69,11 +69,13 @@ final class TapsNewNotebook: TapCase {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(move), withVelocity: .default, thenHoldForDuration: 0.1)
     }
 
-    /// Scrolls the sheet down until the button can be pressed. Work from top to bottom.
+    /// Scrolls the sheet down until the button is in sight. Work from top to bottom.
+    /// Goes by its place, because `isHittable` can stay false for a tile that is plainly there.
     private func reach(_ button: XCUIElement, in bar: String = "New notebook") {
         let sheet = app.navigationBars[bar].frame, window = app.windows.firstMatch.frame
         for _ in 0..<12 {
-            if button.exists, button.isHittable, button.frame.maxY < window.maxY - 60 { return }
+            // The sheet stands in the middle of the window.
+            if button.exists, button.frame.minY > sheet.maxY, button.frame.maxY < window.maxY - sheet.minY { return }
             // In the margin, where no strip can take the touch.
             drag(from: CGPoint(x: sheet.minX + 9, y: window.midY + 120), by: CGVector(dx: 0, dy: -240))
         }
@@ -129,10 +131,7 @@ final class TapsNewNotebook: TapCase {
         }
         for name in ["Scan documents", "Quick record"] {
             let later = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
-            XCTAssertTrue(later.exists, "\(name) is listed")
-            XCTAssertFalse(later.isEnabled, "\(name) is off")
-            later.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            XCTAssertTrue(row("QuickNote").exists, "\(name) does nothing")
+            XCTAssertFalse(later.exists, "\(name) is not listed before it works")
         }
         shoot("menu")
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
@@ -149,6 +148,18 @@ final class TapsNewNotebook: TapCase {
         see(app.staticTexts[welcome], "nothing was made")
     }
 
+    /// What is chosen opens although the menu is still on its way out.
+    func testChoosingAgainAndAgain() {
+        startEmpty()
+        for _ in 0..<4 {
+            openNewMenu()
+            press("Notebook")
+            see(app.navigationBars["New notebook"], "the sheet opens every time")
+            app.buttons["Cancel"].firstMatch.tap()
+            gone(app.navigationBars["New notebook"], "Cancel closes the sheet")
+        }
+    }
+
     func testQuickNotes() {
         startEmpty()
         app.buttons["New"].firstMatch.doubleTap()
@@ -157,7 +168,7 @@ final class TapsNewNotebook: TapCase {
             $0.tabs.count == 1 && $0.tabs[0].hasPrefix("QuickNote ") && $0.paper == "ruledWide" && $0.pages == 1
                 && abs($0.pageWidth - 595.28) < 0.1
         }
-        XCTAssertFalse(row("Scan documents").exists, "the menu stays closed")
+        XCTAssertFalse(row("Import").exists, "the menu stays closed")
         shoot("quicknote")
         goToLibrary()
         XCTAssertEqual(covers("QuickNote").count, 1, "one QuickNote was made")

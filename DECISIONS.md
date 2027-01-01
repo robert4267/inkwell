@@ -48,3 +48,13 @@
 - `isHittable` can be wrong after turning the iPad. Press for real and check what the app did.
 - A Button inside some popovers took no taps. `onTapGesture` with accessibility traits, or `contentShape` on the label, fixed it.
 - Changing the appearance during a UI test had no effect, neither from the test nor with `simctl`.
+
+## Round after build 42 (real iPadOS 27)
+- Tests passed on iPadOS 18 in Debug while the iPad was broken. `taps.yml` now runs a Release-like build on iPadOS 27.
+- SwiftUI on iPadOS 27 may call closures of `ForEach`, `onGeometryChange` and `transaction` off the main thread. They are `@Sendable`, and the views made in them have a `nonisolated init`.
+- Nothing that measures its place in the window may sit inside a view that slides in. The zoom window counted its own way up as covered space.
+- `UIPasteboard.changeCount` can move on without a new copy. A private type on the pasteboard marks Inkwell's own copies.
+- A view that is first responder for key commands brings up the on-screen keyboard beside menus. `PageKeyView` takes the focus only while `GCKeyboard` reports a real one.
+- On iPadOS 27 the pinch of XCUITest starts with the fingers 6 points apart. Use a large scale, or the page does not zoom.
+- The failure picture of a UI test is taken at its end, not at the failed line.
+- Slow test Macs make drags and queries time out. Repeat a failed test alone before looking for a bug.

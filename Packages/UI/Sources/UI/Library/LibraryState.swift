@@ -31,6 +31,7 @@ final class LibraryState {
         case look(FolderID)
         case cover(NotebookID)
         case move(LibraryPicks)
+        case share(NotebookID)
         /// What could not be read from a file.
         case notes(title: String, [String])
         var id: Self { self }
@@ -41,6 +42,7 @@ final class LibraryState {
         case noPasscode
         case delete(LibraryPicks, name: String)
         case emptyTrash
+        case cameraRefused
     }
 
     /// What a file is picked for.
@@ -65,6 +67,8 @@ final class LibraryState {
     /// Nil outside of select mode.
     var selection: LibraryPicks?
     var query = ""
+    /// Not remembered, so that nothing seems lost next time.
+    var filter = LibraryFilter.everything
     var sort: LibrarySort { didSet { defaults.set(sort.rawValue, forKey: Key.sort) } }
     var isList: Bool { didSet { defaults.set(isList, forKey: Key.isList) } }
     /// Beside the content, in a wide window.
@@ -73,15 +77,20 @@ final class LibraryState {
     var isSidebarOpen = false
 
     var sheet: Sheet?
+    /// The notebook that the share sheet is open for.
+    private(set) var shared: EditorDocument?
     var question: Question?
     var renamed: LibraryEntry?
     var newName = ""
     var toast: LibraryToast?
     /// What is taking a while.
     private(set) var busy: String?
+    /// The same for what is about to open.
+    private(set) var opening: String?
 
     var isPickingFile = false
     private(set) var filePurpose = FilePurpose.anything
+    @ObservationIgnored private var pickerAsked = ContinuousClock.now - .seconds(10)
     var isPickingPhoto = false
     var isTakingPhoto = false
     /// A finished backup that waits for a place to be saved to.
@@ -119,6 +128,7 @@ final class LibraryState {
         switch tab {
         case .documents:
             sort.entries(of: LibraryContents(folders: library.folders(in: place), notebooks: library.notebooks(in: place)))
+                .filter(filter.shows)
         case .search: sort.entries(of: library.search(query))
         case .favorites: sort.entries(of: LibraryContents(notebooks: library.favorites))
         case .trash:
@@ -132,6 +142,7 @@ final class LibraryState {
         self.tab = tab
         folder = nil
         selection = nil
+        filter = .everything
         isSidebarOpen = false
     }
 
@@ -163,11 +174,46 @@ final class LibraryState {
         isOpening = true
         // An undo must not take away something that is being written in.
         toast = nil
+        let hint = Task {
+            // Most notebooks are there sooner.
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { opening = "Opening \u{201C}\(library.notebook(id)?.title ?? "")\u{201D}\u{2026}" }
+        }
         Task {
             await window?.open(id)
+            hint.cancel()
+            opening = nil
             isOpening = false
         }
     }
+
+    /// The notebook moves there when it is open here.
+    func openInNewWindow(_ id: NotebookID) {
+        let library = library
+        library.waiting = id
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(role: .windowApplication)) { @Sendable error in
+            let reason = error.localizedDescription
+            Task { @MainActor in
+                library.waiting = nil
+                library.problem = "A new window could not be opened. \(reason)"
+            }
+        }
+        Task {
+            // A window opened later for something else must not take it.
+            try? await Task.sleep(for: .seconds(15))
+            if library.waiting == id { library.waiting = nil }
+        }
+    }
+
+    func share(_ id: NotebookID) async {
+        // Reports by itself when the notebook cannot be opened.
+        guard await library.unlock(id), let document = await library.document(for: id) else { return }
+        shared = document
+        sheet = .share(id)
+    }
+
+    /// Once no sheet is on screen any more.
+    func sheetHasClosed() { if sheet == nil { shared = nil } }
 
     func say(_ text: String, _ action: LibraryToast.Action? = nil) {
         toast = LibraryToast(text: text, action: action)
@@ -183,6 +229,7 @@ final class LibraryState {
     func createNotebook(title: String, cover: CoverDesign?, page: PageDocument) {
         guard !isOpening else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        filter = .everything
         // Ready to write in, as in GoodNotes.
         open(library.createNotebook(title: name.isEmpty ? "Untitled notebook" : name, cover: cover,
                                     in: placeForNew, pages: [page]))
@@ -190,17 +237,20 @@ final class LibraryState {
 
     func createQuickNote() {
         guard !isOpening else { return }
+        filter = .everything
         open(library.createNotebook(title: LibraryWords.quickNote(), cover: nil, in: placeForNew,
                                     pages: [EditorDocument.firstPage]))
     }
 
     func createFolder(name: String, look: FolderLook) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        filter = .everything
         library.createFolder(name: name.isEmpty ? "New folder" : name, look: look, in: placeForNew)
         toast = nil
     }
 
     func add(_ set: FolderSet) {
+        filter = .everything
         let place = placeForNew, library = library
         // The newest folder comes first, so the set is made from its end.
         let new = set.folders.reversed().map { library.createFolder(name: $0.name, look: $0.look, in: place) }
@@ -210,12 +260,25 @@ final class LibraryState {
         })
     }
 
+    func takePhoto() {
+        if CameraAccess.isRefused { question = .cameraRefused } else { isTakingPhoto = true }
+    }
+
+    /// A large photo, or one that is still in iCloud, takes a while.
+    func createNotebook(preparing picture: @MainActor () async -> PageAsset?) async {
+        opening = "Getting the picture\u{2026}"
+        let ready = await picture()
+        opening = nil
+        createNotebook(with: ready)
+    }
+
     /// A notebook whose first page holds the picture. Nil is a picture that could not be read.
     func createNotebook(with picture: PageAsset?) {
         guard let picture, let page = PicturePage.make(picture) else {
             library.problem = "This picture could not be read."
             return
         }
+        filter = .everything
         open(library.createNotebook(title: "Picture \(LibraryWords.date(Date()))", cover: nil, in: placeForNew,
                                     pages: [page]))
     }
@@ -337,57 +400,55 @@ final class LibraryState {
     // MARK: Files
 
     func pickFile(for purpose: FilePurpose) {
+        // The second of two quick taps.
+        guard pickerAsked.duration(to: .now) > .seconds(1) else { return }
+        pickerAsked = .now
         filePurpose = purpose
-        isPickingFile = true
+        guard isPickingFile else {
+            isPickingFile = true
+            return
+        }
+        // Left over from a picker that was swiped away. It only opens when this changes.
+        isPickingFile = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            isPickingFile = true
+        }
     }
 
-    func take(_ result: Result<URL, any Error>) async {
+    func take(_ result: Result<[URL], any Error>) async {
         switch result {
         case .failure(let error): library.problem = "The file could not be opened. \(error.localizedDescription)"
-        case .success(let url):
+        case .success(let urls):
+            guard filePurpose == .backup || filePurpose == .outsideFolder else { return add(files: urls) }
+            guard let url = urls.first else { return }
             let isScoped = url.startAccessingSecurityScopedResource()
             defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
-            await take(url)
+            if filePurpose == .backup { await restoreBackup(url) } else { await useOutsideFolder(url) }
         }
     }
 
-    private func take(_ url: URL) async {
-        let kind = url.pathExtension.lowercased()
-        switch filePurpose {
-        case .outsideFolder: await useOutsideFolder(url)
-        case .goodNotes: await importGoodNotes(url)
-        case .backup: await restoreBackup(url)
-        case .anything:
-            if kind == "goodnotes" {
-                await importGoodNotes(url)
-            } else if kind == "inkwellbackup" {
-                await restoreBackup(url)
-            } else if kind == "pdf" {
-                library.problem = "PDF files cannot be added yet. They come with the PDF part of Inkwell."
-            } else {
-                library.problem = "Inkwell can import its own backup files and GoodNotes files. This is neither."
-            }
-        }
+    /// PDFs, pictures, GoodNotes files, backups and ZIP files with these in them. They are read after this returns.
+    func add(files: [URL]) {
+        filter = .everything
+        window?.imports.add(files, to: .library(placeForNew))
     }
 
-    private func importGoodNotes(_ url: URL) async {
-        guard busy == nil else { return }
-        busy = "Reading the GoodNotes file\u{2026}"
-        defer { busy = nil }
-        let place = placeForNew
-        do {
-            let found = try await GoodNotesImporter.read(url)
-            if found.pages.isEmpty {
-                library.problem = "No pages could be read from this file. \(found.notes.joined(separator: " "))"
-                return
+    /// False for the trash and the settings.
+    var takesFiles: Bool { tab != .trash && tab != .settings }
+
+    func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard takesFiles, !providers.isEmpty else { return false }
+        opening = "Getting what you dropped\u{2026}"
+        DroppedFiles.take(providers) { files, missing in
+            self.opening = nil
+            if missing > 0 {
+                self.library.problem = files.isEmpty ? "What you dropped could not be read."
+                    : "\(LibraryWords.count(missing, "file", "files")) could not be read and \(missing == 1 ? "was" : "were") left out."
             }
-            let title = found.title.isEmpty ? url.deletingPathExtension().lastPathComponent : found.title
-            let id = library.createNotebook(title: title, cover: nil, in: place, pages: found.pages)
-            say("\u{201C}\(title)\u{201D} was added", LibraryToast.Action(title: "Open") { [weak self] in self?.open(id) })
-            if !found.notes.isEmpty { sheet = .notes(title: "What could not be read", found.notes) }
-        } catch {
-            library.problem = "This GoodNotes file could not be read. \(error.localizedDescription)"
+            self.add(files: files)
         }
+        return true
     }
 
     // MARK: Backup
@@ -437,7 +498,7 @@ final class LibraryState {
         await refreshBackup()
     }
 
-    private func restoreBackup(_ url: URL) async {
+    func restoreBackup(_ url: URL) async {
         guard busy == nil else { return }
         busy = "Adding the notebooks from the backup\u{2026}"
         defer { busy = nil }

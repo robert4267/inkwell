@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import InkEngine
 import Observation
+import UIKit
 
 /// An open notebook. Only the pages in use are in memory, and every change goes to the session at once.
 @MainActor
@@ -27,6 +28,7 @@ final class EditorDocument: Identifiable {
     /// Something in the notebook changed.
     @ObservationIgnored var didChange: (() -> Void)?
     @ObservationIgnored let session: any NotebookSession
+    @ObservationIgnored var pictures = PagePictures()
     @ObservationIgnored private var contents: [PageID: PageDocument] = [:]
     /// Most recently used last.
     @ObservationIgnored private var recent: [PageID] = []
@@ -82,12 +84,17 @@ final class EditorDocument: Identifiable {
     func prepareNeighbours() {
         for i in [currentIndex + 1, currentIndex - 1] where pages.indices.contains(i) {
             let id = pages[i].id
-            guard contents[id] == nil, !unreadable.contains(id) else { continue }
-            Task { [session] in
-                guard let page = await Self.read(id, from: session), contents[id] == nil, index(of: id) != nil else { return }
-                keep(page)
-            }
+            Task { await prepare(id) }
         }
+    }
+
+    /// Reads a page off the main thread, so that working on it right after does not hold up the app.
+    func prepare(_ id: PageID) async {
+        guard contents[id] == nil, !unreadable.contains(id) else { return }
+        let revision = revisions[id]
+        guard let page = await Self.read(id, from: session), contents[id] == nil, revisions[id] == revision,
+              index(of: id) != nil else { return }
+        keep(page)
     }
 
     /// For pictures. Does not keep the page in memory.
@@ -126,7 +133,7 @@ final class EditorDocument: Identifiable {
         didChange?()
     }
 
-    /// Replaces a page as a whole. Its undo steps no longer fit.
+    /// Replaces a page as a whole. Its undo steps no longer fit, unless the caller changes them too.
     func rewrite(_ page: PageDocument) {
         guard let i = index(of: page.id), !unreadable.contains(page.id) else { return }
         keep(page)
@@ -197,6 +204,20 @@ final class EditorDocument: Identifiable {
         didChange?()
     }
 
+    /// The pages take the place of `target`, in their order. False when there is nothing to move.
+    func move(_ ids: Set<PageID>, onto target: PageID) -> Bool {
+        let moving = pages.filter { ids.contains($0.id) }
+        guard !ids.contains(target), let first = moving.first, let from = index(of: first.id),
+              let to = index(of: target) else { return false }
+        var rest = pages.filter { !ids.contains($0.id) }
+        guard let place = rest.firstIndex(where: { $0.id == target }) else { return false }
+        rest.insert(contentsOf: moving, at: from < to ? place + 1 : place)
+        pages = rest
+        saveOutline()
+        didChange?()
+        return true
+    }
+
     func toggleBookmark(_ id: PageID) {
         if bookmarks.remove(id) == nil { bookmarks.insert(id) }
         saveOutline()
@@ -214,6 +235,38 @@ final class EditorDocument: Identifiable {
     private func saveOutline() {
         session.save(NotebookOutline(pages: pages, bookmarks: bookmarks, titles: outline, deleted: deleted,
                                      currentPage: pages.indices.contains(currentIndex) ? pages[currentIndex].id : nil))
+    }
+}
+
+/// Small pictures of pages, each good until its page changes. The least recently used ones go first.
+struct PagePictures {
+    private struct Entry {
+        let revision: Int
+        let pixels: Int
+        let image: UIImage
+    }
+
+    /// About 0.5 MB each. More than fit on the screen twice.
+    private static let limit = 80
+    private var entries: [PageID: Entry] = [:]
+    /// Most recently used last.
+    private var recent: [PageID] = []
+
+    mutating func image(of id: PageID, revision: Int, pixels: Int) -> UIImage? {
+        guard let entry = entries[id], entry.revision == revision, entry.pixels >= pixels else { return nil }
+        touch(id)
+        return entry.image
+    }
+
+    mutating func keep(_ image: UIImage, of id: PageID, revision: Int, pixels: Int) {
+        entries[id] = Entry(revision: revision, pixels: pixels, image: image)
+        touch(id)
+        while recent.count > Self.limit { entries[recent.removeFirst()] = nil }
+    }
+
+    private mutating func touch(_ id: PageID) {
+        recent.removeAll { $0 == id }
+        recent.append(id)
     }
 }
 

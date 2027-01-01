@@ -59,11 +59,13 @@ public struct BackdropRenderer: BackdropDrawing {
         page.paper.quarterTurns == 0 ? templateLineGrid(page.paper.template.kind, size: page.size) : nil
     }
 
-    /// Upright size of an image in pixels, or of a PDF's first page in points. Nil if unreadable.
-    public static func naturalSize(of asset: PageAsset) -> CGSize? { AssetDrawing.naturalSize(of: asset) }
+    /// Upright size of an image in pixels, or of a PDF page in points. Nil if unreadable.
+    public static func naturalSize(of asset: PageAsset, page: Int = 1) -> CGSize? {
+        AssetDrawing.naturalSize(of: asset, page: page)
+    }
 
     /// Whether most of a PDF page or picture is dark. Slow enough to stay off the main thread.
-    public static func isDark(_ asset: PageAsset) -> Bool { GoodNotesAssets.isDark(asset) }
+    public static func isDark(_ asset: PageAsset, page: Int = 1) -> Bool { GoodNotesAssets.isDark(asset, page: page) }
 
     /// The small marker a collapsed sticky note is drawn as, in the same unrotated space as `frame`.
     public static func markerFrame(ofNoteIn frame: CGRect) -> CGRect { ItemDrawing.markerFrame(in: frame) }

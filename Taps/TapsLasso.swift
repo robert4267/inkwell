@@ -53,6 +53,34 @@ final class TapsLasso: TapCase {
         expect("everything is selected again") { $0.selectedStrokes == 5 }
     }
 
+    func testTheLastTypeStaysOn() throws {
+        startLasso()
+        openFilter()
+        // Some of the tools have the same names. They are higher up.
+        for title in ["Handwriting", "Highlighter", "Images", "Text", "Shapes", "Sticky notes"] {
+            // By place, because the list can change between looking and tapping.
+            guard let row = try lowestRow(title) else { return XCTFail("no row for \(title)") }
+            screen(CGPoint(x: row.frame.midX, y: row.frame.midY)).tap()
+        }
+        let last = try XCTUnwrap(lowestRow("Tape"))
+        XCTAssertTrue(last.isSelected && !last.isEnabled, "one type has to stay")
+        tap("Select all types")
+        let after = try XCTUnwrap(lowestRow("Tape"))
+        XCTAssertTrue(after.isSelected && after.isEnabled)
+    }
+
+    /// Everything about the button in one look.
+    private func lowestRow(_ label: String) throws -> (any XCUIElementSnapshot)? {
+        var rest: [any XCUIElementSnapshot] = [try app.snapshot()]
+        var found: (any XCUIElementSnapshot)?
+        while let next = rest.popLast() {
+            if next.elementType == .button, next.label == label, next.frame.width > 0,
+               next.frame.minY > (found?.frame.minY ?? -.infinity) { found = next }
+            rest += next.children
+        }
+        return found
+    }
+
     func testDuplicateDeleteCutAndPaste() throws {
         startLasso()
         lassoFirstStroke()
@@ -153,6 +181,7 @@ final class TapsLasso: TapCase {
         tap("Bring to front")
         expect("the text is in front") { $0.kinds.last == "text" }
         openSelectionMore()
+        XCTAssertFalse(app.buttons["Bring to front"].firstMatch.isEnabled, "it is in front already")
         tap("Send to back")
         expect("the text is at the back") { $0.kinds.first == "text" && $0.selectedItems == 1 }
         tap("Edit text")
@@ -164,7 +193,7 @@ final class TapsLasso: TapCase {
         openSelectionMore()
         shoot("more")
         tap("Link")
-        XCTAssertTrue(app.staticTexts["Links open in read-only mode."].waitForExistence(timeout: 5), "the link editor opens")
+        XCTAssertTrue(app.staticTexts["To open a link, hold a finger on it, or tap it in read-only mode."].waitForExistence(timeout: 5), "the link editor opens")
         closePopover()
         openSelectionMore()
         tap("Add to elements")
@@ -234,6 +263,14 @@ final class TapsLasso: TapCase {
         waitForSelection("they lie around the finger") {
             abs($0.midX - target.x) < 20 && abs(self.middle($0) - target.y) < 20
         }
+    }
+
+    /// A drawing finger takes the same way as the Pencil.
+    func testHoldingTheLassoStillOpensTheMenu() throws {
+        startLasso()
+        at(300, 600).press(forDuration: 1)
+        tap("Select all")
+        expect("everything is selected") { $0.selectedStrokes == 5 && $0.tool == "lasso" }
     }
 
     func testPasteOnAnotherPageAndInAnotherNotebook() throws {

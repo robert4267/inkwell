@@ -53,7 +53,52 @@ struct NotebookFolder: Sendable {
         try SafeFile.write(StorageJSON.encode(OutlineFile(new)), to: outline)
     }
 
+    /// For a list of pages that is damaged or gone. The page files hold no order, so the oldest file comes first.
+    /// Deleted pages are back among the others. The damaged list stays under another name.
+    func rebuildOutline() throws -> NotebookOutline {
+        var found: [(page: PageInfo, made: Date)] = []
+        for id in try pageIDs() {
+            guard let info = pageInfo(id) else { continue }
+            let made = (try? pageFile(id).resourceValues(forKeys: [.creationDateKey]))?.creationDate
+            found.append((info, made ?? .distantPast))
+        }
+        guard !found.isEmpty else { throw StorageError.damaged }
+        if SafeFile.exists(outline) {
+            let name = "\(outline.lastPathComponent).\(UUID().uuidString).\(Self.damagedExtension)"
+            try FileManager.default.copyItem(at: outline, to: url.appending(path: name, directoryHint: .notDirectory))
+        }
+        let new = NotebookOutline(pages: found.sorted { $0.made < $1.made }.map { $0.page })
+        try write(new)
+        return new
+    }
+
+    /// Of a damaged page at least the size, when its file still tells.
+    private func pageInfo(_ id: PageID) -> PageInfo? {
+        if let page = try? load(id).page { return PageInfo(page) }
+        guard let file = try? Data(contentsOf: pageFile(id), options: .alwaysMapped),
+              let head = try? PageCodec.head(of: file), head.id == id else { return nil }
+        return PageInfo(id: id, size: head.size, background: head.paper.background)
+    }
+
+    /// Adds written pages that `saved` does not name to the deleted ones, where the user can find them.
+    /// On a full disk a page may still have fitted when the longer list of pages did not.
+    func addingLostPages(to saved: NotebookOutline) throws -> NotebookOutline {
+        let known = Set(saved.pages.map(\.id) + saved.deleted.map(\.id))
+        var result = saved
+        for id in try pageIDs() where !known.contains(id) {
+            guard let page = try? load(id).page, !Self.isBlank(page) else { continue }
+            result.deleted.append(.init(page: PageInfo(page), index: saved.pages.count))
+        }
+        return result
+    }
+
+    private static func isBlank(_ page: PageDocument) -> Bool {
+        page.strokes.isEmpty && page.items.isEmpty && page.paper.template.asset == nil
+    }
+
     // MARK: Pages
+
+    func pageIDs() throws -> [PageID] { try names(in: pages).compactMap { pageID(of: $0, Self.pageExtension) } }
 
     /// Every asset is mapped, so its bytes are only read when they are needed.
     /// The page still opens when an asset is gone, because its ink matters more than a picture.
@@ -169,11 +214,18 @@ struct NotebookFolder: Sendable {
         for name in try names(in: pages) {
             let isDraft = name.hasSuffix(".\(SafeFile.temporaryExtension)")
             let id = pageID(of: name, Self.pageExtension) ?? pageID(of: name, Self.logExtension)
-            let isUnknown = id.map { !known.contains($0) } ?? false
+            let isUnknown = id.map { !known.contains($0) && isWorthless($0) } ?? false
             guard isDraft || isUnknown else { continue }
             try SafeFile.remove(pages.appending(path: name, directoryHint: .notDirectory))
         }
         try removeUnusedAssets()
+    }
+
+    /// True without a page file, and for a blank page. One that cannot be read may still hold something.
+    private func isWorthless(_ id: PageID) -> Bool {
+        guard SafeFile.exists(pageFile(id)) else { return true }
+        guard let page = try? load(id).page else { return false }
+        return Self.isBlank(page)
     }
 
     /// Copies the pages, not the deleted ones. `target` must have been created.

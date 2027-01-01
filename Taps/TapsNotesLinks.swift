@@ -301,6 +301,23 @@ final class TapsNotesLinks: TapCase {
         XCTAssertTrue(app.buttons["Select all"].waitForExistence(timeout: 5), "a held finger opens the menu", line: line)
     }
 
+    func testHeldLinkOpens() throws {
+        startInNotebook()
+        tap("Text")
+        onPage(0.2, 0.3).tap()
+        write("www.example.com")
+        tap("Lasso")
+        expect("typing has ended") { !$0.isEditingText && $0.items == 1 }
+        tap("More")
+        tap("Draw with finger")
+        tap("Pen")
+        onPage(0.25, 0.3).press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Open link"].waitForExistence(timeout: 5), "a typed address is a link, and the menu opens it")
+        shoot("held-link")
+        tap("Open link")
+        waitUntil("the link opens the browser", within: 40) { app.state != .runningForeground }
+    }
+
     func testPageMenu() throws {
         startInNotebook()
         draw(from: (0.3, 0.3), to: (0.6, 0.32))

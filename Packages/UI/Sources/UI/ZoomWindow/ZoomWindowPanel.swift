@@ -6,10 +6,11 @@ struct ZoomWindowPanel: View {
     let model: EditorModel
     /// Height of the canvas it covers.
     let available: CGFloat
+    /// How much of its bottom the keyboard or the home indicator covers.
+    let clearance: CGFloat
     @State private var canvas: ZoomWindowView?
     @State private var hasFailed = false
     @State private var session: Int?
-    @State private var clearance: CGFloat = 0
     /// Height on screen without the clearance.
     @State private var shownHeight: CGFloat = 0
 
@@ -31,13 +32,12 @@ struct ZoomWindowPanel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .motion(Motion.quick, value: canvas == nil)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { @Sendable in $0.size.height } action: { shownHeight = $0 }
             .padding(.bottom, clearance)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
-            .background { BottomClearance { clearance = $0 } }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.coveredHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { @Sendable in $0.size.height } action: { state.coveredHeight = $0 }
         }
         .onChange(of: PageKey(id: model.page.id, size: model.page.size, paper: model.page.paper)) {
             state.showPage()
@@ -115,6 +115,19 @@ struct ZoomWindowDock: Layout {
     }
 }
 
+private struct ZoomLevelButton: View {
+    let window: ZoomWindowState
+    let level: CGFloat
+
+    /// SwiftUI may make this view off the main thread.
+    nonisolated init(window: ZoomWindowState, level: CGFloat) {
+        self.window = window
+        self.level = level
+    }
+
+    var body: some View { Button(ZoomWindowHeader.percent(level)) { window.setZoom(level) } }
+}
+
 /// Controls of the window. Dragging the bar changes the window's height.
 private struct ZoomWindowHeader: View {
     let model: EditorModel
@@ -158,8 +171,9 @@ private struct ZoomWindowHeader: View {
         Menu {
             // Below this the window would show more than the width of the page.
             let least = state.geometry.viewSize.width / max(state.geometry.page.size.width, 1)
-            ForEach(ZoomWindowGeometry.zoomLevels.filter { $0 >= least }, id: \.self) { level in
-                Button(Self.percent(level)) { state.setZoom(level) }
+            let window = state
+            ForEach(ZoomWindowGeometry.zoomLevels.filter { $0 >= least }, id: \.self) { @Sendable level in
+                ZoomLevelButton(window: window, level: level)
             }
             Divider()
             Toggle("Move on automatically", isOn: Binding(get: { state.autoAdvances },
@@ -175,7 +189,7 @@ private struct ZoomWindowHeader: View {
         .accessibilityValue(Text(Self.percent(state.geometry.zoom)))
     }
 
-    private static func percent(_ zoom: CGFloat) -> String { "\(Int((zoom * 100).rounded()))%" }
+    fileprivate static func percent(_ zoom: CGFloat) -> String { "\(Int((zoom * 100).rounded()))%" }
 
     private var grabber: some View {
         Capsule()

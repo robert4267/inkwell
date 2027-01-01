@@ -14,6 +14,7 @@ public actor LibraryBackup {
         static let isOff = "backup.isOff"
         static let last = "backup.last"
         static let lastName = "backup.last.name"
+        static let problem = "backup.problem"
         static let fingerprint = "backup.fingerprint"
         static let folder = "backup.outside.bookmark"
         static let folderName = "backup.outside.name"
@@ -24,6 +25,8 @@ public actor LibraryBackup {
     }
 
     private static let kept = 5
+    /// Stays free after a backup, so that notes can still be saved.
+    private static let reserve: Int64 = 500_000_000
     /// The date of a notebook may lag behind its newest change by about half a minute.
     private static let dateLag: TimeInterval = 60
 
@@ -33,6 +36,8 @@ public actor LibraryBackup {
     private let temporary: URL
     /// One more file that goes along. It is not part of the library itself.
     private let stickers: URL?
+    /// Bytes that are free. Nil when that is not known.
+    private let freeSpace: @Sendable () -> Int64?
     private static let stickersName = "stickers.json"
     private var jobs = 0
     private var isRunningDaily = false
@@ -40,11 +45,26 @@ public actor LibraryBackup {
     /// `temporary` must not be shared with another `LibraryBackup`. What is found in it is deleted.
     public init(store: NotebookStore, backups: URL, defaults: UserDefaults,
                 stickers: URL? = nil, temporary: URL = LibraryBackup.defaultTemporaryFolder) {
+        self.init(store: store, backups: backups, defaults: defaults, stickers: stickers, temporary: temporary,
+                  freeSpace: { LibraryBackup.freeSpaceNow() })
+    }
+
+    /// For tests.
+    init(store: NotebookStore, backups: URL, defaults: UserDefaults, stickers: URL? = nil, temporary: URL,
+         freeSpace: @escaping @Sendable () -> Int64?) {
+        self.freeSpace = freeSpace
         self.stickers = stickers
         self.store = store
         self.backups = backups
         self.defaults = defaults
         self.temporary = temporary
+    }
+
+    /// Counts what iPadOS would clear away for something important.
+    private static func freeSpaceNow() -> Int64? {
+        let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let free = values?.volumeAvailableCapacityForImportantUsage, free > 0 else { return nil }
+        return free
     }
 
     // MARK: On demand
@@ -86,7 +106,18 @@ public actor LibraryBackup {
         defer { isRunningDaily = false }
 
         let name = Self.name(now, withTime: false)
-        if !dailyFiles().contains(name) { try await makeDaily(name, now: now) }
+        if !dailyFiles().contains(name) {
+            do {
+                try await makeDaily(name, now: now)
+                defaults.removeObject(forKey: Key.problem)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                defaults.set(error.localizedDescription, forKey: Key.problem)
+                // The copy outside of the iPad may still be possible.
+                guard error as? BackupError == .noRoom else { throw error }
+            }
+        }
         try await copyOutside()
     }
 
@@ -203,6 +234,7 @@ public actor LibraryBackup {
 
     public func status() -> BackupStatus {
         BackupStatus(isOn: isOn, last: defaults.object(forKey: Key.last) as? Date,
+                     dailyProblem: defaults.string(forKey: Key.problem),
                      outsideFolder: defaults.string(forKey: Key.folderName),
                      outsideProblem: defaults.string(forKey: Key.folderProblem))
     }
@@ -225,6 +257,17 @@ public actor LibraryBackup {
         try? FileManager.default.removeItem(at: work)
     }
 
+    /// Bytes of all files in a folder. The backup file gets no larger, apart from a few names.
+    private static func size(of folder: URL) -> Int64 {
+        let files = FileManager.default, root = folder.path(percentEncoded: false)
+        let paths = (try? files.subpathsOfDirectory(atPath: root)) ?? []
+        return paths.reduce(Int64(0)) { total, path in
+            let file = folder.appending(path: path).path(percentEncoded: false)
+            let size = (try? files.attributesOfItem(atPath: file))?[.size] as? NSNumber
+            return total + (size?.int64Value ?? 0)
+        }
+    }
+
     /// Writes and checks a backup inside `work`.
     private func write(in work: URL, date: Date) async throws -> URL {
         let library = work.appending(path: "library", directoryHint: .isDirectory)
@@ -234,6 +277,7 @@ public actor LibraryBackup {
                                                                                  directoryHint: .notDirectory))
         }
         try Task.checkCancellation()
+        if let free = freeSpace(), free < Self.size(of: library) + Self.reserve { throw BackupError.noRoom }
         let contents = try await store.contents().library
         let manifest = BackupManifest(format: BackupManifest.currentFormat, date: date,
                                       notebooks: contents.notebooks.count, folders: contents.folders.count)

@@ -33,6 +33,8 @@ public actor NotebookStore: LibraryStoring {
     private let hook: SaveHook?
     private var sessions: [NotebookID: Open] = [:]
     private var isPrepared = false
+    /// Notebooks whose list of pages had to be made anew.
+    private var rebuilt: Set<NotebookID> = []
 
     /// Does not touch the disk. Errors show on first use.
     public init(root: URL) {
@@ -107,7 +109,8 @@ public actor NotebookStore: LibraryStoring {
             let name = id.rawValue.uuidString, folder = files.notebook(id)
             names.insert(name)
             var info = try? read(name, folder.info) { try LibraryFiles.info(in: $0, of: id) }
-            guard info != nil, SafeFile.exists(folder.outline) else {
+            // Without its list of pages a notebook still opens, as long as there are pages.
+            guard info != nil, SafeFile.exists(folder.outline) || (try? folder.pageIDs())?.isEmpty == false else {
                 let title = info?.title ?? known[name].flatMap { try? LibraryFiles.info(in: $0.content, of: id).title }
                 problems.append(title ?? Self.unnamed)
                 continue
@@ -202,13 +205,27 @@ public actor NotebookStore: LibraryStoring {
         if let session = await openSession(id) { return session }
         let folder = files.notebook(id)
         guard folder.exists else { throw StorageError.missingNotebook }
-        let outline = try folder.readOutline()
+        var outline: NotebookOutline
+        do {
+            outline = try folder.readOutline()
+        } catch StorageError.damaged {
+            outline = try folder.rebuildOutline()
+            rebuilt.insert(id)
+        }
+        if let complete = try? folder.addingLostPages(to: outline), complete != outline {
+            outline = complete
+            // When this fails, they are found again next time.
+            try? folder.write(outline)
+        }
         // Only frees space, so the notebook opens without it too.
         try? folder.tidy(outline)
         let session = StoredSession(folder: folder, outline: outline, hook: hook)
         sessions[id] = Open(session: session, worker: session.worker)
         return session
     }
+
+    /// True once after the list of pages of a notebook had to be made anew. The user should know.
+    public func takeRebuilt(_ id: NotebookID) -> Bool { rebuilt.remove(id) != nil }
 
     // MARK: Copies of the whole library
 

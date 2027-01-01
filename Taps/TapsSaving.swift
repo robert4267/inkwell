@@ -84,7 +84,8 @@ final class TapsSaving: TapCase {
     private func checkText(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
         expect("the text box is there", file: file, line: line) { $0.kinds == ["text"] }
         if (try? state.tool) != "text" { tap("Text", file: file, line: line) }
-        onPage(0.28, 0.3).tap()
+        // Behind the text, so that the caret goes to its end.
+        onPage(0.6, 0.3).tap()
         let view = app.textViews.firstMatch
         guard view.waitForExistence(timeout: 5) else {
             return XCTFail("the text box does not open", file: file, line: line)

@@ -2,30 +2,31 @@ import CoreContracts
 import CoreGraphics
 import Foundation
 
-/// Recognises a quick scribble over existing ink as a wish to erase it.
+/// Recognises a quick scribble over what is already there as a wish to erase it.
 ///
-/// Erasing by mistake is worse than missing a scribble, so every limit below must hold at once.
-/// Writing fails several of them: a word advances too far between strokes, its letters bend
-/// too much, and it rarely covers ink that is already there.
+/// Two forms count: back and forth in one place, and a zigzag that moves along a word. Writing such as
+/// "mm" has the form of the second, so what really decides is that existing ink is covered.
 public struct ScribbleDetector: ScribbleDetecting {
-    /// Changes of direction along the main axis. An "m" has four, a "w" three, underlining twice one.
-    static let fewestReversals = 5
-    /// Passes a second. A quick scribble reaches 7 to 12; careful hatching stays near 4.
-    static let slowestRate = 6.0
-    /// Page points a second. Keeps slow, tiny movements out.
-    static let slowestSpeed = 150.0
-    /// How much of the movement follows one axis: 1 is perfectly back and forth, letters stay below 0.85.
+    /// Passes across. An "m" has five, a "w" four, underlining twice two.
+    static let fewestPasses = 6
+    /// A zigzag that moves along needs more of them.
+    static let fewestAdvancingPasses = 8
+    /// Passes a second. Careful hatching stays near 4.
+    static let slowestRate = 4.5
+    /// How much of the movement follows one axis: 1 is perfectly back and forth.
     static let leastAlignment = 0.85
-    /// Sideways progress per pass, relative to the length of a pass. Letters advance by 0.18 and more.
+    static let leastAdvancingAlignment = 0.72
+    /// Sideways progress per pass, relative to the length of a pass.
     static let largestAdvance = 0.15
-    /// Average pass relative to the longest reach. In words tall and short strokes mix, giving 0.5 to 0.7.
-    static let fullestPass = 0.75
+    static let largestAdvancingAdvance = 0.36
+    /// Average pass relative to the longest reach.
+    static let fullestPass = 0.6
     /// Share of the scribble's reach that a movement must undo to count as a reversal.
     static let reversalSize = 0.25
-    /// Share of a stroke's length that must lie under the scribble.
+    /// Share of a stroke's length, or of the letters of a text, that must lie under the scribble.
     static let neededCoverage = 0.6
     /// How far from the scribble's centreline ink still counts as covered, page points.
-    static let coverageReach = 2.5...6.0
+    static let coverageReach = 4.0...8.0
 
     public init() {}
 
@@ -36,19 +37,63 @@ public struct ScribbleDetector: ScribbleDetecting {
     /// `index` must be in step with `page`, which may already contain the scribble.
     public func targets(of scribble: Stroke, in page: PageDocument, index: FlatStrokeIndex) -> [StrokeID] {
         precondition(index.count == page.strokes.count, "index does not match this page")
-        // Highlighting back and forth over text is normal use.
-        guard scribble.style.tool != .highlighter, scribble.style.tool != .tape,
-              let motion = Motion(scribble.points), motion.isScribble else { return [] }
-
-        let gap = motion.width / Double(motion.passes)
-        let reach = min(max(gap, Self.coverageReach.lowerBound), Self.coverageReach.upperBound)
-        guard let covered = CoverageGrid(motion.path, reach: reach + Double(scribble.style.width) / 2) else { return [] }
-        return index.candidateIndices(in: covered.bounds).compactMap { i -> StrokeID? in
+        guard let area = Self.area(of: scribble) else { return [] }
+        return index.candidateIndices(in: area.covered.bounds).compactMap { i -> StrokeID? in
             let stroke = page.strokes[i]
-            guard stroke.id != scribble.id, stroke.style.tool != .tape else { return nil }
-            let coverage = PathSampler.fraction(of: stroke.points) { x, y in covered.contains(x: x, y: y) }
+            guard stroke.id != scribble.id, stroke.style.tool != .tape, !Self.isShaded(stroke, by: area.box)
+            else { return nil }
+            let coverage = PathSampler.fraction(of: stroke.points) { x, y in area.covered.contains(x: x, y: y) }
             return coverage >= Self.neededCoverage ? stroke.id : nil
         }
+    }
+
+    public func itemTargets(of scribble: Stroke, in page: PageDocument) -> [ItemID] {
+        guard !page.items.isEmpty, let area = Self.area(of: scribble) else { return [] }
+        return page.items.compactMap { item -> ItemID? in
+            guard ItemGeometry.drawnBounds(of: item).intersects(area.covered.bounds) else { return nil }
+            let places: [CGPoint]
+            switch item.content {
+            case .image, .stickyNote:
+                return nil
+            case .text(let box):
+                places = TypedLetters.places(of: box, in: item)
+            case .shape(let shape):
+                // Shading the inside of a shape is no wish to erase it.
+                if !shape.isConnector, ItemGeometry.drawnBounds(of: item).contains(area.box) { return nil }
+                places = PlaneMath.resample(ItemGeometry.centreline(of: item).map { PlaneMath.vector($0) }, count: 64)
+                    .map { PlaneMath.cgPoint($0) }
+            }
+            guard !places.isEmpty else { return nil }
+            let hits = places.filter { area.covered.contains(x: Double($0.x), y: Double($0.y)) }.count
+            return Double(hits) >= Self.neededCoverage * Double(places.count) ? item.id : nil
+        }
+    }
+
+    private struct Area {
+        let covered: CoverageGrid
+        /// Around the centreline.
+        let box: CGRect
+    }
+
+    /// Nil when the stroke is not a scribble.
+    private static func area(of scribble: Stroke) -> Area? {
+        // Highlighting back and forth over text is normal use.
+        guard scribble.style.tool != .highlighter, scribble.style.tool != .tape,
+              let motion = Motion(scribble.points), motion.isScribble, let first = motion.path.first else { return nil }
+        let gap = motion.width / Double(motion.passes)
+        let reach = min(max(gap, coverageReach.lowerBound), coverageReach.upperBound)
+        guard let covered = CoverageGrid(motion.path, reach: reach + Double(scribble.style.width) / 2) else { return nil }
+        var box = CGRect(origin: PlaneMath.cgPoint(first), size: .zero)
+        for p in motion.path { box = box.union(CGRect(origin: PlaneMath.cgPoint(p), size: .zero)) }
+        return Area(covered: covered, box: box)
+    }
+
+    /// True for a drawn frame that has the whole scribble inside.
+    private static func isShaded(_ stroke: Stroke, by box: CGRect) -> Bool {
+        guard let bounds = stroke.bounds, bounds.contains(box),
+              let first = stroke.points.first, let last = stroke.points.last else { return false }
+        let gap = PlaneMath.distance(PlaneMath.vector(first), PlaneMath.vector(last))
+        return gap <= 0.2 * Double(hypot(bounds.width, bounds.height))
     }
 
     struct Motion {
@@ -57,7 +102,6 @@ public struct ScribbleDetector: ScribbleDetecting {
         let passes: Int
         let alignment: Double
         let passesPerSecond: Double
-        let speed: Double
         /// Extent across the main axis.
         let width: Double
         /// Extent along the main axis.
@@ -96,20 +140,19 @@ public struct ScribbleDetector: ScribbleDetecting {
             self.passes = passes
             self.alignment = PlaneMath.length(SIMD2(sines, cosines)) / length
             self.passesPerSecond = Double(passes) / duration
-            self.speed = length / duration
             self.width = (across.max() ?? 0) - (across.min() ?? 0)
             self.reach = reach
             self.averagePass = length / Double(passes)
         }
 
         var isScribble: Bool {
+            guard passes >= ScribbleDetector.fewestPasses, passesPerSecond >= ScribbleDetector.slowestRate,
+                  averagePass >= ScribbleDetector.fullestPass * reach else { return false }
             let advance = width / Double(passes) / averagePass
-            return passes > ScribbleDetector.fewestReversals
-                && passesPerSecond >= ScribbleDetector.slowestRate
-                && speed >= ScribbleDetector.slowestSpeed
-                && alignment >= ScribbleDetector.leastAlignment
-                && advance <= ScribbleDetector.largestAdvance
-                && averagePass >= ScribbleDetector.fullestPass * reach
+            if alignment >= ScribbleDetector.leastAlignment, advance <= ScribbleDetector.largestAdvance { return true }
+            return passes >= ScribbleDetector.fewestAdvancingPasses
+                && alignment >= ScribbleDetector.leastAdvancingAlignment
+                && advance <= ScribbleDetector.largestAdvancingAdvance
         }
 
         private static func reversals(_ values: [Double], needed: Double) -> Int {

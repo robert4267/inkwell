@@ -1,5 +1,6 @@
 import CoreContracts
 import SwiftUI
+import UIKit
 
 /// The folders and notebooks of the current place, as a grid or a list.
 struct LibraryItems: View {
@@ -27,30 +28,41 @@ struct LibraryItems: View {
 
     private func grid(_ entries: [LibraryEntry]) -> some View {
         let isNarrow = width < 500
+        let setup = setup
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: isNarrow ? 104 : 148, maximum: 220),
                                             spacing: isNarrow ? 14 : 24, alignment: .bottom)],
                          spacing: isNarrow ? 20 : 26) {
-            ForEach(entries) { entry in
-                LibraryCell(entry: entry, state: state, openPage: openPage(of: entry), tick: tick(entry))
-            }
+            ForEach(entries) { @Sendable entry in LibraryCell(entry: entry, setup: setup) }
         }
     }
 
     private func list(_ entries: [LibraryEntry]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(entries) { entry in
-                LibraryRow(entry: entry, state: state, openPage: openPage(of: entry), tick: tick(entry))
+        let setup = setup
+        return LazyVStack(spacing: 0) {
+            ForEach(entries) { @Sendable entry in
+                LibraryRow(entry: entry, setup: setup)
                 Divider()
             }
         }
     }
 
-    /// Nil outside of select mode.
-    private func tick(_ entry: LibraryEntry) -> Bool? { state.selection?.contains(entry.id) }
+    private var setup: LibraryListSetup {
+        var openPages: [NotebookID: PageID] = [:]
+        for document in window.editor?.workspace.documents ?? [] { openPages[document.id] = document.pages.first?.id }
+        return LibraryListSetup(state: state, selection: state.selection, openPages: openPages)
+    }
+}
 
-    private func openPage(of entry: LibraryEntry) -> PageID? {
+/// What every folder and notebook in the grid or the list needs.
+private struct LibraryListSetup: Sendable {
+    let state: LibraryState
+    let selection: LibraryPicks?
+    /// First pages of the notebooks open in this window.
+    let openPages: [NotebookID: PageID]
+
+    func openPage(of entry: LibraryEntry) -> PageID? {
         guard case .notebook(let info) = entry else { return nil }
-        return window.editor?.workspace.documents.first { $0.id == info.id }?.pages.first?.id
+        return openPages[info.id]
     }
 }
 
@@ -59,6 +71,7 @@ private struct LibraryEmpty: View {
 
     private var text: String {
         if state.tab == .favorites { return "Notebooks you mark as favourites show up here." }
+        if state.filter != .everything { return "Nothing here belongs to \u{201C}\(state.filter.rawValue)\u{201D}." }
         if state.place != nil { return "This folder is empty." }
         return "Welcome to Inkwell. Your notebooks will live here."
     }
@@ -70,7 +83,9 @@ private struct LibraryEmpty: View {
                     .font(.system(size: 44, weight: .light))
                     .accessibilityHidden(true)
                 Text(text).multilineTextAlignment(.center)
-                if state.tab == .documents {
+                if state.filter != .everything {
+                    LibraryTextButton(title: "Show everything") { state.filter = .everything }
+                } else if state.tab == .documents {
                     Button { state.sheet = .newNotebook } label: {
                         Text("New notebook").fontWeight(.semibold).foregroundStyle(.white).padding(.horizontal, 10).frame(minHeight: 32)
                     }
@@ -143,7 +158,7 @@ struct LibraryEntryPicture: View {
     var body: some View {
         switch entry {
         case .folder(let folder): FolderPicture(look: folder.look)
-        case .notebook(let info): NotebookPicture(info: info, store: library.store, openPage: openPage)
+        case .notebook(let info): NotebookPicture(info: info, library: library, openPage: openPage)
         }
     }
 }
@@ -152,9 +167,17 @@ struct LibraryEntryPicture: View {
 
 private struct LibraryCell: View {
     let entry: LibraryEntry
-    let state: LibraryState
-    let openPage: PageID?
-    let tick: Bool?
+    let setup: LibraryListSetup
+
+    nonisolated init(entry: LibraryEntry, setup: LibraryListSetup) {
+        self.entry = entry
+        self.setup = setup
+    }
+
+    private var state: LibraryState { setup.state }
+    private var openPage: PageID? { setup.openPage(of: entry) }
+    /// Nil outside of select mode.
+    private var tick: Bool? { setup.selection?.contains(entry.id) }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -259,9 +282,17 @@ private struct TickMark: View {
 
 private struct LibraryRow: View {
     let entry: LibraryEntry
-    let state: LibraryState
-    let openPage: PageID?
-    let tick: Bool?
+    let setup: LibraryListSetup
+
+    nonisolated init(entry: LibraryEntry, setup: LibraryListSetup) {
+        self.entry = entry
+        self.setup = setup
+    }
+
+    private var state: LibraryState { setup.state }
+    private var openPage: PageID? { setup.openPage(of: entry) }
+    /// Nil outside of select mode.
+    private var tick: Bool? { setup.selection?.contains(entry.id) }
 
     private var notebook: NotebookInfo? {
         if case .notebook(let info) = entry { info } else { nil }
@@ -373,5 +404,9 @@ private struct LibraryItemMenu: View {
             Label(notebook.isLocked ? "Remove lock" : "Lock", library: notebook.isLocked ? .unlock : .lock)
         }
         Button { state.sheet = .cover(notebook.id) } label: { Label("Cover", library: .look) }
+        Button { Task { await state.share(notebook.id) } } label: { Label("Share", library: .share) }
+        if UIApplication.shared.supportsMultipleScenes {
+            Button { state.openInNewWindow(notebook.id) } label: { Label("Open in new window", library: .newWindow) }
+        }
     }
 }

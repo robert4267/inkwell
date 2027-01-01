@@ -23,7 +23,7 @@ struct ColorPopover: View {
         PopoverBody(width: 312) {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("Colours", selection: $tab) {
-                    ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(Tab.allCases) { @Sendable in Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 switch tab {
@@ -49,31 +49,58 @@ struct ColorPopover: View {
     }
 
     private func grid(_ colors: [InkColor]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 6), spacing: 0) {
-            ForEach(colors, id: \.self) { color in
-                Button {
-                    if let slot {
-                        model.send(.replacePenColor(slot: slot, color))
-                    } else {
-                        model.send(.addPenColor(color))
-                    }
-                    settings.remember(color)
-                } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn(color)) }
-                    .buttonStyle(ChromeButtonStyle())
-                    .accessibilityLabel(color.chromeName)
-                    .accessibilityAddTraits(isOn(color) ? .isSelected : [])
+        let model = model
+        let choose: @MainActor (InkColor) -> Void = { use($0) }
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 6), spacing: 0) {
+            ForEach(colors, id: \.self) { @Sendable color in
+                ColorChoice(model: model, color: color, choose: choose)
             }
         }
     }
 
-    /// By hex value, because the first quick colours are not made from one.
-    private func isOn(_ color: InkColor) -> Bool { model.tools.penStyle.color.hex == color.hex }
+    private func use(_ color: InkColor) {
+        if let old = slot {
+            model.send(.replacePenColor(slot: old, color))
+            // A colour that was in the row already is chosen where it is, so the next one replaces that.
+            slot = model.tools.preset.colors.firstIndex(of: model.tools.penStyle.color) ?? old
+        } else {
+            model.send(.addPenColor(color))
+        }
+        settings.remember(color)
+    }
 
     private var quickColors: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Quick colours").font(.subheadline).foregroundStyle(ChromeColor.quiet)
             QuickColorGrid(model: model, slot: $slot)
+            if slot == nil, model.tools.isColorRowFull {
+                Text("The row is full. New colours are used but not added. Remove one to make room.")
+                    .font(.caption)
+                    .foregroundStyle(ChromeColor.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+}
+
+private struct ColorChoice: View {
+    let model: EditorModel
+    let color: InkColor
+    let choose: @MainActor (InkColor) -> Void
+
+    nonisolated init(model: EditorModel, color: InkColor, choose: @escaping @MainActor (InkColor) -> Void) {
+        self.model = model
+        self.color = color
+        self.choose = choose
+    }
+
+    var body: some View {
+        // By hex value, because the first quick colours are not made from one.
+        let isOn = model.tools.penStyle.color.hex == color.hex
+        Button { choose(color) } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn) }
+            .buttonStyle(ChromeButtonStyle())
+            .accessibilityLabel(color.chromeName)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -127,6 +154,7 @@ private struct CustomColor: View {
                     ChromeSettings.shared.remember(ink)
                 } label: { Label("Add to quick colours", chrome: .plus).frame(maxWidth: .infinity, minHeight: 32) }
                     .buttonStyle(.bordered)
+                    .disabled(model.tools.isColorRowFull)
             }
         }
         .buttonStyle(.borderless)

@@ -30,7 +30,7 @@ struct LibrarySettings: View {
                 section("Notebook lock") { note(lockText) }
                 section("What is new") {
                     note("Version \(version)")
-                    ForEach(Self.news, id: \.self) { note("\u{2022} \($0)") }
+                    ForEach(Self.news, id: \.self) { @Sendable in SettingsNote(text: "\u{2022} \($0)") }
                 }
             }
             .frame(maxWidth: 680, alignment: .leading)
@@ -65,7 +65,7 @@ struct LibrarySettings: View {
             button("Choose file") { state.pickFile(for: .backup) }
                 .accessibilityLabel("Choose a backup file")
         }
-        SettingRow(title: "Daily backup", detail: dailyText) {
+        SettingRow(title: "Daily backup", detail: dailyText, problem: state.backup?.dailyProblem) {
             Toggle("Daily backup", isOn: Binding(
                 get: { state.backup?.isOn ?? true },
                 set: { isOn in Task { await state.setDailyBackup(isOn) } }))
@@ -110,13 +110,19 @@ struct LibrarySettings: View {
         }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundStyle(ChromeColor.quiet)
-    }
+    private func note(_ text: String) -> some View { SettingsNote(text: text) }
 
     private func button(_ title: String, action: @escaping () -> Void) -> some View {
         LibraryTextButton(title: title, isBold: true, action: action).disabled(state.busy != nil)
     }
+}
+
+private struct SettingsNote: View {
+    let text: String
+
+    nonisolated init(text: String) { self.text = text }
+
+    var body: some View { Text(text).font(.subheadline).foregroundStyle(ChromeColor.quiet) }
 }
 
 private struct SettingRow<Control: View>: View {

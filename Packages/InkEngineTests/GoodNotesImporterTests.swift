@@ -196,16 +196,14 @@ final class GoodNotesImporterTests: XCTestCase {
         XCTAssertEqual(notebook.notes, [])
         XCTAssertEqual(notebook.pages.count, 3)
         let assets = notebook.pages.compactMap(\.paper.template.asset)
-        XCTAssertEqual(assets.map { AssetDrawing.naturalSize(of: $0) }, [sizes[1], sizes[1], sizes[2]])
-        XCTAssertEqual(assets[0].id, assets[1].id, "the same paper is kept once")
+        XCTAssertEqual(Set(assets.map(\.id)).count, 1, "the PDF is kept once")
+        XCTAssertEqual(notebook.pages.map(\.paper.template.assetPage), [2, 2, 3])
         XCTAssertEqual(notebook.pages.map(\.paper.isDark), [false, false, true])
         for page in notebook.pages {
             XCTAssertEqual(page.size.width, 600, accuracy: 0.01)
             XCTAssertEqual(page.size.height, 1200, accuracy: 0.01)
-            let asset = try XCTUnwrap(page.paper.template.asset)
-            let provider = try XCTUnwrap(CGDataProvider(data: asset.data as CFData))
-            XCTAssertEqual(CGPDFDocument(provider)?.numberOfPages, 1)
         }
+        XCTAssertEqual(try XCTUnwrap(assets.first).data, document)
     }
 
     func testLaterEventsCount() async throws {
@@ -309,7 +307,7 @@ final class GoodNotesImporterTests: XCTestCase {
             Self.about(), Proto().message(1, Proto().message(3, place).string(4, picture).number(6, 0)),
             Self.about(), Proto().message(21, box),
             Self.about(), Proto().message(21, Proto().message(20, Proto().pair(1, 1, 1))),
-            Self.about(), Proto().message(20, Proto().message(20, Proto().pair(1, 1, 1))),
+            Self.about(), Proto().message(20, Proto().number(2, 35)),
             Self.about(), Proto().message(1, Proto().message(3, place).string(4, UUID().uuidString)),
             Self.about(), Proto().message(7, Proto().bytes(2, Data("nonsense".utf8))),
             Self.about(), Proto().message(99, Proto().number(1, 1)),
@@ -333,6 +331,143 @@ final class GoodNotesImporterTests: XCTestCase {
             "1 shape or line was left out.", "1 sticky note was left out.",
             "1 other thing was left out, such as a formula.", "Typed text is shown in the standard font.",
         ])
+    }
+
+    /// Two points and a half width each, then the tilt of the pen, as tape has it.
+    func testTape() async throws {
+        let tape = Proto().message(20, Proto().number(1, 1)).message(4, Proto().float(1, 1).float(4, 1))
+            .bytes(2, try Self.table("vA(v)A(u)A(u)A(v)A(v)A(u)A(u)A(u)A(u)A(v)", [
+                .value(2), .numbers([4, 5]), .floats([110, 220, 9, 0], each: 1),
+                .floats([220, 220, 9, 330, 220, 9, 0, 0, 0.1], each: 1),
+            ]))
+        let url = try save([PageSpec(key: "a", elements: [Self.about(), Proto().message(7, tape)])])
+        let notebook = try await GoodNotesImporter.read(url)
+        let stroke = try XCTUnwrap(notebook.pages[0].strokes.first)
+        XCTAssertEqual(stroke.style.tool, .tape)
+        XCTAssertEqual(stroke.style.width, 18 * 72 / 132, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(stroke.points.last).x, 180, accuracy: 0.01)
+    }
+
+    /// The outline is described, and the path is empty.
+    private static func shape(_ geometry: Proto, place: UInt64? = nil) throws -> Proto {
+        let stroke = Proto().bytes(2, try table("vuA(v)A(S(uu))A(S(uuuu))vA(f)", [
+            .value(2), .float(0), .numbers([]), .floats([], each: 2), .floats([], each: 4), .value(1), .numbers([]),
+        ])).message(4, Proto().float(3, 1).float(4, 1)).message(9, geometry.float(15, 11))
+        return place.map { stroke.message(7, order($0)) } ?? stroke
+    }
+
+    private static func order(_ counter: UInt64) -> Proto {
+        Proto().message(1, Proto().number(1, counter).number(2, 7))
+    }
+
+    func testShapes() async throws {
+        let box = Proto().message(3, Proto().pair(1, 220, 220).pair(2, 220, 110))
+        let fill = Proto().message(4, box).message(7, Proto().float(1, 1).float(4, 0.1))
+        let card = Proto().message(20, Proto().pair(1, 110, 110)).message(21, Proto().pair(2, 220, 110)).bytes(22, Proto().message(2, Proto()).data)
+            .message(30, Proto().message(1, Proto().message(1, Proto().float(2, 1).float(4, 1))))
+        let ends = Proto().message(1, Proto().pair(1, 110, 110)).message(3, Proto().pair(1, 330, 110))
+        let arrow = Proto().message(20, ends).number(31, 2)
+            .message(32, Proto().float(1, 11).message(3, Proto().message(1, Proto().float(1, 1).float(4, 1))))
+        let url = try save([PageSpec(key: "a", elements: [
+            Self.about(), Proto().message(7, try Self.shape(Proto().pair(1, 110, 110).pair(1, 330, 110).pair(1, 330, 220))),
+            Self.about(), Proto().message(7, try Self.shape(box)),
+            Self.about(), Proto().message(7, try Self.shape(Proto().message(4, Proto().pair(1, 220, 220).pair(2, 110, 55)))),
+            Self.about(), Proto().message(9, fill),
+            Self.about(), Proto().message(21, card),
+            Self.about(), Proto().message(22, arrow),
+        ])])
+        let notebook = try await GoodNotesImporter.read(url)
+        XCTAssertEqual(notebook.notes, ["1 page came over without its background."])
+        XCTAssertEqual(notebook.summary, "Brought in: 1 page, 3 pen strokes and 3 shapes.")
+        let page = notebook.pages[0]
+        func bounds(_ stroke: Stroke) -> CGRect {
+            let x = stroke.points.map { CGFloat($0.x) }, y = stroke.points.map { CGFloat($0.y) }
+            let left: CGFloat = x.min() ?? 0, right: CGFloat = x.max() ?? 0
+            let top: CGFloat = y.min() ?? 0, bottom: CGFloat = y.max() ?? 0
+            return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        }
+        let expected = [CGRect(x: 60, y: 60, width: 120, height: 60), CGRect(x: 60, y: 90, width: 120, height: 60),
+                        CGRect(x: 60, y: 90, width: 120, height: 60)]
+        for (stroke, place) in zip(page.strokes, expected) {
+            let found = bounds(stroke)
+            XCTAssertEqual(found.minX, place.minX, accuracy: 0.1)
+            XCTAssertEqual(found.minY, place.minY, accuracy: 0.1)
+            XCTAssertEqual(found.width, place.width, accuracy: 0.1)
+            XCTAssertEqual(found.height, place.height, accuracy: 0.1)
+            XCTAssertEqual(stroke.style.width, 6, accuracy: 0.001)
+        }
+        let shapes = page.items.compactMap { item -> ShapeItem? in
+            guard case .shape(let shape) = item.content else { return nil }
+            return shape
+        }
+        XCTAssertEqual(shapes.map(\.kind), [.rectangle, .ellipse, .arrow])
+        XCTAssertEqual(shapes[0].fill?.alpha ?? 0, 0.1, accuracy: 0.001)
+        XCTAssertEqual(shapes[1].fill, InkColor(red: 0, green: 1, blue: 0))
+        XCTAssertEqual(shapes[2].end, CGPoint(x: 1, y: 0))
+        XCTAssertEqual(page.items[2].frame.width, 120, accuracy: 0.001)
+    }
+
+    func testStickyNotesCarryWhatLiesOnThem() async throws {
+        let words = Proto().message(1, Proto().string(1, "Buy milk").message(2, Proto().float(40, 22)))
+        let note = Proto().message(20, Proto().pair(1, 220, 440)).message(21, Proto().pair(2, 220, 220))
+            .message(30, Proto().float(1, 1).float(4, 1))
+            .message(31, Proto().message(1, Proto().bytes(2, try Self.pack(words.data))))
+        let id = UUID().uuidString
+        let url = try save([PageSpec(key: "a", elements: [
+            Self.about(id), Proto().message(20, note),
+            Self.about().string(20, id), Proto().message(7, try Self.ballLine()),
+        ])])
+        let notebook = try await GoodNotesImporter.read(url)
+        let item = try XCTUnwrap(notebook.pages[0].items.first)
+        guard case .stickyNote(let read) = item.content else { return XCTFail("\(item)") }
+        XCTAssertEqual(read.text.text, "Buy milk")
+        XCTAssertEqual(read.color, InkColor(red: 1, green: 0, blue: 0))
+        XCTAssertEqual(item.frame.minX, 120, accuracy: 0.001)
+        XCTAssertEqual(item.frame.width, 120, accuracy: 0.001)
+        let first = try XCTUnwrap(notebook.pages[0].strokes.first?.points.first)
+        XCTAssertEqual(first.x, 60 + 120, accuracy: 0.001)
+        XCTAssertEqual(first.y, 120 + 240, accuracy: 0.001)
+    }
+
+    func testTextOfOlderVersions() async throws {
+        let rich = #"{\rtf1\ansi{\fonttbl{\f0 Helvetica;}}{\colortbl;\red255\green0\blue0;}\f0\fs44 Old \b\cf1 words}"#
+        let box = Proto().message(2, Proto().pair(1, 110, 110).pair(2, 240, 130)).message(3, Proto().pair(1, 120, 120).pair(2, 220, 110))
+            .bytes(6, Data(rich.utf8))
+        let url = try save([PageSpec(key: "a", elements: [Self.about(), Proto().message(8, box)])])
+        let notebook = try await GoodNotesImporter.read(url)
+        let item = try XCTUnwrap(notebook.pages[0].items.first)
+        guard case .text(let text) = item.content else { return XCTFail("\(item)") }
+        XCTAssertEqual(text.text, "Old words")
+        XCTAssertEqual(text.style.size, 12, accuracy: 0.01)
+        XCTAssertEqual(text.spans.map(\.isBold), [true])
+        XCTAssertEqual(text.spans.first?.start, 4)
+        XCTAssertEqual(text.spans.first?.color?.red ?? 0, 1, accuracy: 0.01)
+        XCTAssertEqual(item.frame.width, 120, accuracy: 0.001)
+    }
+
+    func testThingsLieInTheirOrder() async throws {
+        func line(_ x: Float) -> Proto { Proto().pair(1, x, 110).pair(1, 330, 110) }
+        let url = try save([PageSpec(key: "a", elements: [
+            Self.about(), Proto().message(7, try Self.shape(line(33), place: 9)),
+            Self.about(), Proto().message(7, try Self.shape(line(11), place: 2)),
+            Self.about(), Proto().message(7, try Self.shape(line(22))),
+        ])])
+        let notebook = try await GoodNotesImporter.read(url)
+        let starts = notebook.pages[0].strokes.compactMap { $0.points.first?.x }
+        XCTAssertEqual(starts.map { Int($0.rounded()) }, [6, 12, 18])
+    }
+
+    func testAPageThatGotOtherPaper() async throws {
+        let paper = UUID().uuidString, layer = UUID().uuidString, page = PageSpec(key: "a")
+        let document = try pdf([(CGSize(width: 300, height: 600), 1), (CGSize(width: 200, height: 400), 0.05)])
+        let url = try save([page], attachments: [paper: document], events: [
+            Proto().string(1, layer).message(2, Proto().string(2, layer).string(4, paper).number(5, 2).pair(8, 1100, 2200)),
+            Proto().string(1, page.id).message(3, Proto().message(3, Proto().string(1, layer))),
+        ])
+        let notebook = try await GoodNotesImporter.read(url)
+        XCTAssertEqual(notebook.pages[0].paper.template.assetPage, 2)
+        XCTAssertTrue(notebook.pages[0].paper.isDark)
+        XCTAssertEqual(notebook.notes, [])
     }
 
     // MARK: Trouble

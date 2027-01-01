@@ -34,11 +34,14 @@ struct TemplateDrawing {
         case .weeklyPlanner: PlannerDrawing(size: size, pen: pen).drawWeek()
         case .monthlyPlanner: PlannerDrawing(size: size, pen: pen).drawMonth()
         case .imported:
-            guard let asset = template.asset, let natural = AssetDrawing.naturalSize(of: asset) else { return }
+            let number = template.assetPage ?? 1
+            guard let asset = template.asset, let natural = AssetDrawing.naturalSize(of: asset, page: number)
+            else { return }
             let fit = min(size.width / natural.width, size.height / natural.height)
             let width = natural.width * fit, height = natural.height * fit
-            AssetDrawing.draw(asset, in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
-                                                width: width, height: height),
+            AssetDrawing.draw(asset, page: number,
+                              in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
+                                         width: width, height: height),
                               scale: pen.scale, context: pen.context)
         default: PlannerDrawing(size: size, pen: pen).drawForm(template.kind)
         }

@@ -139,7 +139,8 @@ final class TapsFolders: TapCase {
         guard source.waitForExistence(timeout: 6), target.waitForExistence(timeout: 6) else {
             return XCTFail("nothing to drag, or no place to drag it to", file: file, line: line)
         }
-        source.press(forDuration: 1, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.8)
+        // In a simulator that has just started, the first drag is lost after a press of one second.
+        source.press(forDuration: 2.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.8)
     }
 
     // MARK: Making

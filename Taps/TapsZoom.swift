@@ -9,7 +9,7 @@ final class TapsZoom: TapCase {
         let whole = try state.zoom
         pinch(0.4)
         expect("a page shown whole springs back") { abs($0.zoom - whole) < 0.01 }
-        for _ in 0..<3 { pinch(4) }
+        for _ in 0..<4 where try state.pageFrame[2] / state.pageWidth < 7.9 { spread() }
         expect("the page stops at 800%") { abs($0.pageFrame[2] / $0.pageWidth - 8) < 0.05 }
         expect("pinching writes nothing") { $0.strokes == 0 && !$0.canUndo }
         shoot("closest")
@@ -31,7 +31,7 @@ final class TapsZoom: TapCase {
 
     func testRotationKeepsZoomAndPlace() throws {
         startInNotebook()
-        pinch(2.5)
+        spread()
         settle()
         let before = try state
         let middle = try pagePoint(at: canvasCentre)
@@ -120,6 +120,17 @@ final class TapsZoom: TapCase {
         expect("a short pull adds nothing") { $0.pages == 1 }
         dragScreen(from: (0.9, 0.5), to: (0.1, 0.5))
         expect("a long pull adds a page and goes there") { $0.pages == 2 && $0.page == 1 }
+    }
+
+    func testDrawingBesideThePageWritesNothing() throws {
+        startInNotebook()
+        turn(to: .landscapeLeft)
+        draw(from: (-0.3, 0.4), to: (-0.3, 0.6))
+        settle()
+        expect("nothing is kept beside the page") { $0.strokes == 0 && !$0.canUndo }
+        draw(from: (0.3, 0.4), to: (0.6, 0.4))
+        expect("on the page the pen writes") { $0.strokes == 1 }
+        turn(to: .portrait)
     }
 
     // MARK: The zoom window
@@ -217,7 +228,11 @@ final class TapsZoom: TapCase {
     func testFrameOnPageAndHeight() throws {
         startInNotebook()
         openWindow()
+        let place = button("New line").frame.minY
+        XCTAssertGreaterThan(place, app.windows.firstMatch.frame.height * 0.7, "nothing is left empty below the window")
         toggleFinger()
+        settle()
+        XCTAssertEqual(button("New line").frame.minY, place, accuracy: 2, "a menu leaves the window where it is")
         let before = try state
         XCTAssertFalse(button("Line up").isEnabled)
         onPage(0.24, 0.075).press(forDuration: 0.05, thenDragTo: onPage(0.4, 0.5))
@@ -291,6 +306,13 @@ final class TapsZoom: TapCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         } while Date() < end
         return condition()
+    }
+
+    /// Zooms in a good deal. The fingers of a test start only six points apart on iPadOS 27, closer than any hand,
+    /// and the page does not follow until they are further apart.
+    private func spread() {
+        middle.pinch(withScale: 30, velocity: 25)
+        settle()
     }
 
     private func pinch(_ scale: CGFloat) {

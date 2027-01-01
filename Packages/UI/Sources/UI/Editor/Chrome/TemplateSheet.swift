@@ -54,6 +54,7 @@ struct AddPagePopover: View {
     @State private var place = Place.after
     /// A second quick tap must not add a second page.
     @State private var isDone = false
+    @Environment(AppWindow.self) private var window: AppWindow?
     @Environment(\.dismiss) private var dismiss
 
     init(model: EditorModel, showTemplates: @escaping (Int) -> Void) {
@@ -65,18 +66,19 @@ struct AddPagePopover: View {
     private var likeThisPage: PageSetup { PageSetup(paper: model.page.paper, size: model.page.size) }
 
     var body: some View {
+        let choose: @MainActor (PageSetup) -> Void = { add($0) }
         PopoverBody(width: 300) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Add page").font(.headline)
                 Picker("Place", selection: $place) {
-                    ForEach(Place.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(Place.allCases) { @Sendable place in Text(place.rawValue).tag(place) }
                 }
                 .pickerStyle(.segmented)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3),
                           spacing: 12) {
-                    tile(likeThisPage, title: "Like this page")
-                    ForEach(Array(recent.enumerated()), id: \.offset) { _, setup in
-                        tile(setup, title: TemplateNames.name(of: setup.paper.template.kind))
+                    AddPageTile(setup: likeThisPage, title: "Like this page", add: choose)
+                    ForEach(Array(recent.enumerated()), id: \.offset) { @Sendable entry in
+                        AddPageTile(setup: entry.element, title: nil, add: choose)
                     }
                 }
                 Button {
@@ -87,19 +89,49 @@ struct AddPagePopover: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered)
+                if let window {
+                    Button {
+                        guard !isDone else { return }
+                        isDone = true
+                        let pages = model.document.pages
+                        window.imports.pickPages(for: model.document.id, after: index > 0 ? pages[index - 1].id : nil)
+                        dismiss()
+                    } label: {
+                        Label("Insert PDF or pictures", chrome: .importFile)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
         }
     }
 
     private var recent: [PageSetup] { Array(settings.recentSetups.filter { $0 != likeThisPage }.prefix(5)) }
 
-    private func tile(_ setup: PageSetup, title: String) -> some View {
-        Button {
-            guard !isDone else { return }
-            isDone = true
-            model.addPage(at: index, paper: setup.paper, size: setup.size)
-            dismiss()
-        } label: {
+    private func add(_ setup: PageSetup) {
+        guard !isDone else { return }
+        isDone = true
+        model.addPage(at: index, paper: setup.paper, size: setup.size)
+        dismiss()
+    }
+}
+
+private struct AddPageTile: View {
+    let setup: PageSetup
+    /// Nil shows the name of the paper.
+    let title: String?
+    let add: @MainActor (PageSetup) -> Void
+
+    /// SwiftUI may make this view off the main thread. So may it with all others here that have such an `init`.
+    nonisolated init(setup: PageSetup, title: String?, add: @escaping @MainActor (PageSetup) -> Void) {
+        self.setup = setup
+        self.title = title
+        self.add = add
+    }
+
+    var body: some View {
+        let title = title ?? TemplateNames.name(of: setup.paper.template.kind)
+        Button { add(setup) } label: {
             VStack(spacing: 4) {
                 PaperPreview(paper: setup.paper, size: setup.size).frame(height: 92)
                 Text(title).font(.caption).foregroundStyle(ChromeColor.quiet).lineLimit(2)
@@ -132,6 +164,8 @@ struct TemplateChoice: Equatable {
     var background: InkColor?
     var lineColor: InkColor?
     var asset: PageAsset?
+    /// Page of a PDF, from 1.
+    var assetPage: Int?
     /// An imported paper brings its own colour, which decides whether ink on it is dark or light.
     var assetIsDark = false
     var format = Format.current
@@ -147,6 +181,7 @@ struct TemplateChoice: Equatable {
         background = paper.template.background
         lineColor = paper.template.lineColor
         asset = paper.template.asset
+        assetPage = paper.template.assetPage
         assetIsDark = asset != nil && paper.isDark
         isLandscape = size.width > size.height
         currentSize = size
@@ -157,7 +192,7 @@ struct TemplateChoice: Equatable {
             return Paper(color: color, template: PaperTemplate(kind: kind, background: background, lineColor: lineColor))
         }
         return Paper(color: assetIsDark ? .dark : .white,
-                     template: PaperTemplate(kind: kind, lineColor: lineColor, asset: asset))
+                     template: PaperTemplate(kind: kind, lineColor: lineColor, asset: asset, assetPage: assetPage))
     }
 
     var paper: Paper { paper(kind) }
@@ -178,6 +213,7 @@ struct TemplateChoice: Equatable {
     /// Uses an imported file as the paper. `natural` is its size in points or pixels.
     mutating func use(_ new: PageAsset, natural: CGSize, isDark: Bool, fitsPage: Bool) {
         asset = new
+        assetPage = nil
         assetIsDark = isDark
         kind = .imported
         guard fitsPage, natural.width > 0, natural.height > 0 else { return }
@@ -203,6 +239,8 @@ struct TemplateSheet: View {
     @State private var choice: TemplateChoice
     @State private var isImporting = false
     @State private var importFailed = false
+    /// The chosen PDF has more than the one page that becomes the paper.
+    @State private var leavesOutPages = false
     /// Nil shows every group.
     @State private var group: TemplateGallery.Group?
     @State private var isDone = false
@@ -219,14 +257,16 @@ struct TemplateSheet: View {
     private var pageSize: CGSize { isNew ? choice.size : model.page.size }
 
     var body: some View {
+        let shown = choice, size = pageSize
+        let choose: @MainActor (PaperTemplate.Kind) -> Void = { choice.kind = $0 }
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if isNew { TemplateSizeOptions(choice: $choice) }
                     TemplateColorOptions(choice: $choice)
                     groups
-                    ForEach(TemplateGallery.Group.allCases.filter { group == nil || group == $0 }) { group in
-                        section(group)
+                    ForEach(TemplateGallery.Group.allCases.filter { group == nil || group == $0 }) { @Sendable group in
+                        TemplateSection(group: group, choice: shown, pageSize: size, choose: choose)
                     }
                     if group == nil { imported }
                 }
@@ -252,51 +292,29 @@ struct TemplateSheet: View {
         }
     }
 
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 16, alignment: .top)]
-    }
-
     private var groups: some View {
-        ScrollView(.horizontal) {
+        let chosen = group
+        let choose: @MainActor (TemplateGallery.Group?) -> Void = { group = $0 }
+        return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                groupButton("All", nil)
-                ForEach(TemplateGallery.Group.allCases) { groupButton($0.rawValue, $0) }
+                TemplateGroupButton(group: nil, isChosen: chosen == nil, choose: choose)
+                ForEach(TemplateGallery.Group.allCases) { @Sendable group in
+                    TemplateGroupButton(group: group, isChosen: chosen == group, choose: choose)
+                }
             }
         }
         .scrollIndicators(.hidden)
     }
 
-    private func groupButton(_ title: String, _ value: TemplateGallery.Group?) -> some View {
-        let isChosen = group == value
-        return Button { group = value } label: {
-            Text(title)
-                .foregroundStyle(isChosen ? ChromeColor.accent : ChromeColor.ink)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(isChosen ? ChromeColor.accent.opacity(0.15) : Color.primary.opacity(0.06), in: .capsule)
-                .contentShape(.capsule)
-                .motion(Motion.quick, value: isChosen)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
-    }
-
-    private func section(_ group: TemplateGallery.Group) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(group.rawValue).font(.headline)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                ForEach(TemplateGallery.entries(in: group)) { entry in
-                    tile(entry.kind, name: entry.name)
-                }
-            }
-        }
-    }
-
     private var imported: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Import").font(.headline)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                if choice.asset != nil { tile(.imported, name: "Imported") }
+            LazyVGrid(columns: TemplateSection.columns, alignment: .leading, spacing: 16) {
+                if choice.asset != nil {
+                    TemplateTile(kind: .imported, name: "Imported", choice: choice, pageSize: pageSize) {
+                        choice.kind = $0
+                    }
+                }
                 Button { isImporting = true } label: {
                     VStack(spacing: 6) {
                         ChromeIcon.importFile.image.font(.title2)
@@ -307,36 +325,24 @@ struct TemplateSheet: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
-    }
-
-    private func tile(_ kind: PaperTemplate.Kind, name: String) -> some View {
-        let isChosen = choice.kind == kind
-        return Button { choice.kind = kind } label: {
-            VStack(spacing: 6) {
-                PaperPreview(paper: choice.paper(kind), size: pageSize)
-                    .frame(height: 140)
-                    .padding(4)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(ChromeColor.accent, lineWidth: 3)
-                            .opacity(isChosen ? 1 : 0)
-                            .motion(Motion.quick, value: isChosen)
-                    }
-                Text(name).font(.caption).foregroundStyle(isChosen ? ChromeColor.ink : ChromeColor.quiet)
+            if leavesOutPages {
+                Text("""
+                    This PDF has more pages. Only the first one is used as paper. \
+                    For the whole PDF, go to the library, press New, then Import.
+                    """)
+                    .font(.footnote)
+                    .foregroundStyle(ChromeColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     private func load(_ url: URL) async {
-        guard let (asset, size, isDark) = await TemplateFile.read(url) else {
+        guard let (asset, size, isDark, hasMorePages) = await TemplateFile.read(url) else {
             importFailed = true
             return
         }
+        leavesOutPages = hasMorePages
         choice.use(asset, natural: size, isDark: isDark, fitsPage: isNew)
     }
 
@@ -357,16 +363,112 @@ struct TemplateSheet: View {
     }
 }
 
+private struct TemplateGroupButton: View {
+    /// Nil stands for all of them.
+    let group: TemplateGallery.Group?
+    let isChosen: Bool
+    let choose: @MainActor (TemplateGallery.Group?) -> Void
+
+    nonisolated init(group: TemplateGallery.Group?, isChosen: Bool,
+                     choose: @escaping @MainActor (TemplateGallery.Group?) -> Void) {
+        self.group = group
+        self.isChosen = isChosen
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(group) } label: {
+            Text(group?.rawValue ?? "All")
+                .foregroundStyle(isChosen ? ChromeColor.accent : ChromeColor.ink)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(isChosen ? ChromeColor.accent.opacity(0.15) : Color.primary.opacity(0.06), in: .capsule)
+                .contentShape(.capsule)
+                .motion(Motion.quick, value: isChosen)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+private struct TemplateSection: View {
+    static let columns = [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 16, alignment: .top)]
+
+    let group: TemplateGallery.Group
+    let choice: TemplateChoice
+    let pageSize: CGSize
+    let choose: @MainActor (PaperTemplate.Kind) -> Void
+
+    nonisolated init(group: TemplateGallery.Group, choice: TemplateChoice, pageSize: CGSize,
+                     choose: @escaping @MainActor (PaperTemplate.Kind) -> Void) {
+        self.group = group
+        self.choice = choice
+        self.pageSize = pageSize
+        self.choose = choose
+    }
+
+    var body: some View {
+        let shown = choice, size = pageSize, choose = choose
+        VStack(alignment: .leading, spacing: 10) {
+            Text(group.rawValue).font(.headline)
+            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 16) {
+                ForEach(TemplateGallery.entries(in: group)) { @Sendable entry in
+                    TemplateTile(kind: entry.kind, name: entry.name, choice: shown, pageSize: size, choose: choose)
+                }
+            }
+        }
+    }
+}
+
+private struct TemplateTile: View {
+    let kind: PaperTemplate.Kind
+    let name: String
+    let choice: TemplateChoice
+    let pageSize: CGSize
+    let choose: @MainActor (PaperTemplate.Kind) -> Void
+
+    nonisolated init(kind: PaperTemplate.Kind, name: String, choice: TemplateChoice, pageSize: CGSize,
+                     choose: @escaping @MainActor (PaperTemplate.Kind) -> Void) {
+        self.kind = kind
+        self.name = name
+        self.choice = choice
+        self.pageSize = pageSize
+        self.choose = choose
+    }
+
+    var body: some View {
+        let isChosen = choice.kind == kind
+        Button { choose(kind) } label: {
+            VStack(spacing: 6) {
+                PaperPreview(paper: choice.paper(kind), size: pageSize)
+                    .frame(height: 140)
+                    .padding(4)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(ChromeColor.accent, lineWidth: 3)
+                            .opacity(isChosen ? 1 : 0)
+                            .motion(Motion.quick, value: isChosen)
+                    }
+                Text(name).font(.caption).foregroundStyle(isChosen ? ChromeColor.ink : ChromeColor.quiet)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
 enum TemplateFile {
     /// Nil when the file is neither a readable PDF nor a picture. Runs off the main thread.
-    static func read(_ url: URL) async -> (PageAsset, CGSize, isDark: Bool)? {
+    static func read(_ url: URL) async -> (PageAsset, CGSize, isDark: Bool, hasMorePages: Bool)? {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = try? FileAccess.reading(url, { try Data(contentsOf: $0) }) else { return nil }
         let isPDF = data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil
         let asset = PageAsset(kind: isPDF ? .pdf : .image, data: data)
         guard let size = BackdropRenderer.naturalSize(of: asset) else { return nil }
-        return (asset, size, BackdropRenderer.isDark(asset))
+        return (asset, size, BackdropRenderer.isDark(asset), ImageImport.leavesOutPages(asset))
     }
 }
 
@@ -380,7 +482,9 @@ private struct TemplateSizeOptions: View {
                 Spacer()
                 Picker("Size", selection: $choice.format) {
                     Text("Same as this page").tag(TemplateChoice.Format.current)
-                    ForEach(PageSize.presets) { Text($0.name).tag(TemplateChoice.Format.preset($0.name)) }
+                    ForEach(PageSize.presets) { @Sendable size in
+                        Text(size.name).tag(TemplateChoice.Format.preset(size.name))
+                    }
                     Text("Custom").tag(TemplateChoice.Format.custom)
                 }
                 .pickerStyle(.menu)
@@ -461,18 +565,18 @@ private struct TemplateColorOptions: View {
     }
 
     var body: some View {
+        let now = choice
+        let choosePaper: @MainActor (PaperColor) -> Void = {
+            choice.color = $0
+            choice.background = nil
+        }
+        let chooseLine: @MainActor (InkColor) -> Void = { choice.lineColor = $0 }
         VStack(alignment: .leading, spacing: 8) {
             Text("Paper colour").font(.headline)
             HStack(spacing: 4) {
-                ForEach(PaperColor.allCases, id: \.self) { color in
-                    Button {
-                        choice.color = color
-                        choice.background = nil
-                    } label: {
-                        ColorSwatch(color: color.color, isOn: choice.background == nil && choice.color == color)
-                    }
-                    .accessibilityLabel(name(color))
-                    .accessibilityAddTraits(choice.background == nil && choice.color == color ? .isSelected : [])
+                ForEach(PaperColor.allCases, id: \.self) { @Sendable color in
+                    PaperColorButton(color: color, isChosen: now.background == nil && now.color == color,
+                                     choose: choosePaper)
                 }
                 // Set directly, so that choosing the same colour again counts too.
                 custom("Own paper colour", Binding(get: { paper }, set: {
@@ -490,12 +594,8 @@ private struct TemplateColorOptions: View {
                         .contentShape(.rect)
                 }
                 .accessibilityAddTraits(choice.lineColor == nil ? .isSelected : [])
-                ForEach(TemplateColorOptions.lines, id: \.self) { color in
-                    Button { choice.lineColor = color } label: {
-                        ColorSwatch(color: color, isOn: choice.lineColor == color)
-                    }
-                    .accessibilityLabel(color.chromeName)
-                    .accessibilityAddTraits(choice.lineColor == color ? .isSelected : [])
+                ForEach(TemplateColorOptions.lines, id: \.self) { @Sendable color in
+                    LineColorButton(color: color, isChosen: now.lineColor == color, choose: chooseLine)
                 }
                 custom("Own line colour", Binding(get: { line }, set: {
                     line = $0
@@ -517,12 +617,48 @@ private struct TemplateColorOptions: View {
             .frame(width: 44, height: 44)
             .overlay { if isOn { Circle().strokeBorder(ChromeColor.accent, lineWidth: 2.5).allowsHitTesting(false) } }
     }
+}
 
-    private func name(_ color: PaperColor) -> String {
+private struct PaperColorButton: View {
+    let color: PaperColor
+    let isChosen: Bool
+    let choose: @MainActor (PaperColor) -> Void
+
+    nonisolated init(color: PaperColor, isChosen: Bool, choose: @escaping @MainActor (PaperColor) -> Void) {
+        self.color = color
+        self.isChosen = isChosen
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(color) } label: { ColorSwatch(color: color.color, isOn: isChosen) }
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private var name: String {
         switch color {
         case .white: "White"
         case .cream: "Cream"
         case .dark: "Dark"
         }
+    }
+}
+
+private struct LineColorButton: View {
+    let color: InkColor
+    let isChosen: Bool
+    let choose: @MainActor (InkColor) -> Void
+
+    nonisolated init(color: InkColor, isChosen: Bool, choose: @escaping @MainActor (InkColor) -> Void) {
+        self.color = color
+        self.isChosen = isChosen
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(color) } label: { ColorSwatch(color: color, isOn: isChosen) }
+            .accessibilityLabel(color.chromeName)
+            .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

@@ -64,6 +64,22 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the library shows of a folder.
+enum LibraryFilter: String, CaseIterable, Identifiable {
+    case everything = "Everything", folders = "Folders", notebooks = "Notebooks", favorites = "Favourites", locked = "Locked"
+
+    var id: String { rawValue }
+
+    func shows(_ entry: LibraryEntry) -> Bool {
+        switch (self, entry) {
+        case (.everything, _), (.folders, .folder), (.notebooks, .notebook): true
+        case (.favorites, .notebook(let notebook)): notebook.isFavorite
+        case (.locked, .notebook(let notebook)): notebook.isLocked
+        default: false
+        }
+    }
+}
+
 /// Several folders and notebooks: a selection, or what is being dragged or moved.
 struct LibraryPicks: Hashable, Codable, Sendable {
     var folders: Set<FolderID> = []

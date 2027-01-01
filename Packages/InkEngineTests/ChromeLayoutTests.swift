@@ -10,7 +10,7 @@ final class ChromeLayoutTests: XCTestCase {
     }
 
     private func usedWidth(_ layout: BarLayout) -> CGFloat {
-        let buttons = 4 + layout.tools.count + (layout.showsMinorButtons ? 2 : 0) + (layout.showsReadOnly ? 1 : 0)
+        let buttons = 4 + layout.tools.count + (layout.showsShare ? 1 : 0) + (layout.showsReadOnly ? 1 : 0)
         return CGFloat(buttons) * BarLayout.button + CGFloat(buttons - 3) * BarLayout.gap
             + BarLayout.groupGap * 2 + BarLayout.padding * 2
     }
@@ -19,7 +19,7 @@ final class ChromeLayoutTests: XCTestCase {
         let layout = bar(820)
         XCTAssertEqual(layout.tools, ToolKind.allCases)
         XCTAssertTrue(layout.overflow.isEmpty)
-        XCTAssertTrue(layout.showsMinorButtons)
+        XCTAssertTrue(layout.showsShare)
         XCTAssertTrue(layout.showsReadOnly)
     }
 
@@ -35,9 +35,10 @@ final class ChromeLayoutTests: XCTestCase {
         }
     }
 
-    func testMinorButtonsGoBeforeTools() {
-        let layout = bar(744)
-        XCTAssertFalse(layout.showsMinorButtons)
+    func testShareGoesBeforeTools() {
+        XCTAssertTrue(bar(744).showsShare)
+        let layout = bar(700)
+        XCTAssertFalse(layout.showsShare)
         XCTAssertTrue(layout.showsReadOnly)
         XCTAssertTrue(layout.overflow.isEmpty)
     }
@@ -119,7 +120,7 @@ final class ChromeLayoutTests: XCTestCase {
 
     func testPaletteButtonsDoNotOverlap() {
         for (count, radius) in [(ToolKind.allCases.count, PaletteLayout.outerRadius),
-                                (ToolState.maxQuickColors, PaletteLayout.innerRadius)] {
+                                (PaletteLayout.maxColors, PaletteLayout.innerRadius)] {
             let offsets = PaletteLayout.offsets(count: count, radius: radius)
             XCTAssertEqual(offsets[0].height, -radius, accuracy: 0.001)
             let gap = hypot(offsets[1].width - offsets[0].width, offsets[1].height - offsets[0].height)

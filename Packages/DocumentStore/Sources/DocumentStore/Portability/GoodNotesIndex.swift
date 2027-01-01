@@ -87,6 +87,11 @@ struct GoodNotesIndex {
                     layers.set(Layer(attachment: body.string(4)?.uppercased(),
                                      page: Int(clamping: body.number(5) ?? 1),
                                      size: body.message(8).flatMap(Self.size)), for: id, clock: clock)
+                case 3:
+                    // The page got other paper.
+                    guard let id = body.string(2)?.uppercased() ?? target,
+                          let layer = body.message(3)?.string(1) else { continue }
+                    layerOfPage.set(layer.uppercased(), for: id, clock: clock)
                 case 6:
                     if let id = body.string(1)?.uppercased(), let file = body.string(2) {
                         attachments[id] = "attachments/\(file)"
@@ -118,7 +123,7 @@ struct GoodNotesIndex {
         title = titles[""]
 
         var usedInk = Set<String>()
-        for id in pageIDs + isDeleted.values.keys { usedInk.formUnion([id, Self.next(after: id) ?? id]) }
+        for id in pageIDs + isDeleted.values.keys { usedInk.formUnion(Self.inkIDs(of: id)) }
         let live = pageIDs.enumerated().filter { isDeleted[$1] != true }
         let ordered = live.sorted { a, b in
             guard let first = keys[a.element], let second = keys[b.element], first != second else {
@@ -130,8 +135,7 @@ struct GoodNotesIndex {
         }
         pages = ordered.map { _, id in
             let layer = layerOfPage[id].flatMap { layers[$0] }
-            // The ink of a page is filed under the number after that of the page.
-            let ink = Self.next(after: id).flatMap { inkPaths[$0] } ?? inkPaths[id]
+            let ink = Self.inkIDs(of: id).lazy.compactMap { inkPaths[$0] }.first
             return Page(notes: ink, size: layer?.size, background: layer?.attachment,
                         backgroundPage: layer?.page ?? 1, isTurned: (turns[id] ?? 0) != 0)
         }
@@ -145,13 +149,19 @@ struct GoodNotesIndex {
         return CGSize(width: CGFloat(width), height: CGFloat(height))
     }
 
-    /// The ID one higher, read as a 128-bit number.
-    static func next(after id: String) -> String? {
+    /// The ink of a page is filed under the number after that of the page. Descriptions of the format disagree
+    /// on what follows an ID that ends in FF, so both are tried, and then the ID itself.
+    private static func inkIDs(of id: String) -> [String] {
+        [next(after: id), next(after: id, carries: false), id].compactMap { $0 }
+    }
+
+    /// The ID one higher, read as a 128-bit number. Without carrying only the last byte changes.
+    static func next(after id: String, carries: Bool = true) -> String? {
         guard let uuid = UUID(uuidString: id) else { return nil }
         var bytes = withUnsafeBytes(of: uuid.uuid) { [UInt8]($0) }
         for i in bytes.indices.reversed() {
             bytes[i] &+= 1
-            if bytes[i] != 0 { break }
+            if bytes[i] != 0 || !carries { break }
         }
         return (NSUUID(uuidBytes: bytes) as UUID).uuidString
     }

@@ -24,31 +24,25 @@ struct TabRow: View {
     @State private var renamed: EditorDocument?
     @State private var isRenaming = false
     @State private var title = ""
+    @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // Copies, because SwiftUI may call the closure of the reader off the main thread.
+        let model = model, current = model.document.id, shownWidth = width
+        let scrolling = reduceMotion ? Motion.reduced : Motion.standard
+        let rename: @MainActor (EditorDocument) -> Void = { startRenaming($0) }
         HStack(alignment: .bottom, spacing: 0) {
             home
-            ScrollViewReader { scroll in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
-                        ForEach(model.workspace.documents) { document in
-                            tab(document)
-                                .id(document.id)
-                                .slides(from: .bottom)
-                        }
-                    }
-                    .motion(Motion.standard, value: model.workspace.documents.map(\.id))
-                }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .onChange(of: model.document.id) { _, id in
-                    Motion.perform(Motion.standard) { scroll.scrollTo(id) }
-                }
-                // Turning the iPad must not leave the open notebook out of sight.
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
-                    Task { scroll.scrollTo(model.document.id) }
-                }
+            ScrollViewReader { @Sendable scroll in
+                ScrollView(.horizontal) { TabStrip(model: model, rename: rename) }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .onChange(of: current) { _, id in withAnimation(scrolling) { scroll.scrollTo(id) } }
+                    // Turning the iPad must not leave the open notebook out of sight.
+                    .onChange(of: shownWidth) { scroll.scrollTo(current) }
             }
+            .onGeometryChange(for: CGFloat.self) { @Sendable in $0.size.width } action: { width = $0 }
             Button { model.goHome?() } label: { BarIcon(icon: .plus) }
                 .buttonStyle(ChromeButtonStyle())
                 .accessibilityLabel("Open another notebook")
@@ -73,17 +67,63 @@ struct TabRow: View {
             .accessibilityLabel("Library")
     }
 
-    private func tab(_ document: EditorDocument) -> some View {
+    private func startRenaming(_ document: EditorDocument) {
+        renamed = document
+        title = document.title
+        isRenaming = true
+    }
+}
+
+private struct TabStrip: View {
+    let model: EditorModel
+    let rename: @MainActor (EditorDocument) -> Void
+
+    nonisolated init(model: EditorModel, rename: @escaping @MainActor (EditorDocument) -> Void) {
+        self.model = model
+        self.rename = rename
+    }
+
+    var body: some View {
+        let model = model, rename = rename
+        HStack(spacing: 2) {
+            ForEach(model.workspace.documents) { @Sendable document in
+                TabCell(model: model, document: document, rename: rename)
+            }
+        }
+        .motion(Motion.standard, value: model.workspace.documents.map(\.id))
+    }
+}
+
+/// One open notebook: its name and the button that closes it.
+private struct TabCell: View {
+    let model: EditorModel
+    let document: EditorDocument
+    let rename: @MainActor (EditorDocument) -> Void
+
+    nonisolated init(model: EditorModel, document: EditorDocument,
+                     rename: @escaping @MainActor (EditorDocument) -> Void) {
+        self.model = model
+        self.document = document
+        self.rename = rename
+    }
+
+    var body: some View { tab.id(document.id).slides(from: .bottom) }
+
+    private var tab: some View {
         let isActive = document === model.document
         return HStack(spacing: 0) {
             if isActive {
                 Menu {
                     Button { rename(document) } label: { Label("Rename", chrome: .rename) }
                     Button { model.close(document) } label: { Label("Close tab", chrome: .close) }
+                    if model.workspace.documents.count > 1 {
+                        Button { model.closeOthers() } label: { Label("Close other tabs", chrome: .closeOthers) }
+                    }
                 } label: {
                     tabLabel(document, isActive: true)
                 }
                 .menuStyle(.button)
+                .labelStyle(.titleAndIcon)
                 .accessibilityLabel(document.title)
                 .accessibilityHint("Shows rename and close")
                 .accessibilityAddTraits(.isSelected)
@@ -134,11 +174,5 @@ struct TabRow: View {
         let isOpen = model.workspace.documents.contains { $0 === document }
         guard isOpen, document !== model.document else { return }
         model.open(document)
-    }
-
-    private func rename(_ document: EditorDocument) {
-        renamed = document
-        title = document.title
-        isRenaming = true
     }
 }

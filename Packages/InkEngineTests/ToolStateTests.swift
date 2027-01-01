@@ -66,7 +66,11 @@ final class ToolStateTests: XCTestCase {
         XCTAssertEqual(state.preset.colors.filter { $0 == red }.count, 1)
         for i in 0..<20 { state.reduce(.addPenColor(InkColor(red: 0, green: Float(i) / 20, blue: 1))) }
         XCTAssertEqual(state.preset.colors.count, ToolState.maxQuickColors)
-        XCTAssertEqual(state.preset.colors.last, state.penStyle.color)
+        XCTAssertTrue(state.isColorRowFull)
+        let row = state.preset.colors, new = InkColor(red: 0.5, green: 0.5, blue: 0)
+        state.reduce(.addPenColor(new))
+        XCTAssertEqual(state.preset.colors, row, "a full row loses nothing")
+        XCTAssertEqual(state.penStyle.color, new, "the colour is used all the same")
     }
 
     func testRemovePenColorPicksAnotherAndKeepsTheLastOne() {

@@ -44,30 +44,55 @@ struct PageTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let look = PageLook(page: page, turns: turns, isCurrent: isCurrent, isMarked: isMarked, isTicked: isTicked,
+                            turning: reduceMotion ? nil : Motion.standard)
+        let owner = model
         Color.clear
             .aspectRatio(1 / slotRatio, contentMode: .fit)
-            .overlay {
-                GeometryReader { slot in
-                    let size = PageGridLayout.fitted(page.size, in: slot.size)
-                    ZStack {
-                        PageThumbnail(model: model, page: page, pixels: 400, size: size, turns: turns,
-                                      isOutlined: isTicked ?? isCurrent)
-                        marks.frame(width: size.width, height: size.height)
-                    }
-                    .frame(width: slot.size.width, height: slot.size.height)
-                    .animation(reduceMotion ? nil : Motion.standard, value: turns)
-                }
-            }
+            .overlay { GeometryReader { @Sendable slot in FittedPage(model: owner, look: look, room: slot.size) } }
+    }
+}
+
+private struct PageLook: Sendable {
+    let page: PageInfo
+    let turns: Int
+    let isCurrent: Bool
+    let isMarked: Bool
+    let isTicked: Bool?
+    let turning: Animation?
+}
+
+private struct FittedPage: View {
+    let model: EditorModel
+    let look: PageLook
+    let room: CGSize
+
+    /// SwiftUI may make this view off the main thread.
+    nonisolated init(model: EditorModel, look: PageLook, room: CGSize) {
+        self.model = model
+        self.look = look
+        self.room = room
+    }
+
+    var body: some View {
+        let size = PageGridLayout.fitted(look.page.size, in: room)
+        ZStack {
+            PageThumbnail(model: model, page: look.page, pixels: 400, size: size, turns: look.turns,
+                          isOutlined: look.isTicked ?? look.isCurrent)
+            marks.frame(width: size.width, height: size.height)
+        }
+        .frame(width: room.width, height: room.height)
+        .animation(look.turning, value: look.turns)
     }
 
     private var marks: some View {
         Color.clear
             .overlay(alignment: .topTrailing) {
-                if isMarked { ChromeIcon.bookmarked.image.foregroundStyle(.red).padding(.trailing, 6) }
+                if look.isMarked { ChromeIcon.bookmarked.image.foregroundStyle(.red).padding(.trailing, 6) }
             }
             .overlay(alignment: .topLeading) {
                 ZStack {
-                    if let isTicked {
+                    if let isTicked = look.isTicked {
                         (isTicked ? PageIcon.ticked : .unticked).image
                             .font(.system(size: 24))
                             .foregroundStyle(.white, isTicked ? ChromeColor.accent : .white)
@@ -76,7 +101,7 @@ struct PageTile: View {
                             .transition(.opacity)
                     }
                 }
-                .motion(Motion.quick, value: isTicked)
+                .motion(Motion.quick, value: look.isTicked)
             }
     }
 }
@@ -178,7 +203,7 @@ struct PageActionBar: View {
                 button("Delete", ChromeIcon.trash.image, color: .red) { manager.delete(ids, in: model) }
                     .disabled(!keepsAPage)
             }
-            .disabled(ids.isEmpty)
+            .disabled(ids.isEmpty || manager.progress != nil)
         }
         .buttonStyle(ChromeButtonStyle())
         .padding(4)
@@ -210,11 +235,21 @@ struct PageNoticeBar: View {
     var body: some View {
         let notice = manager.notice(in: model.document)
         ZStack {
-            if let notice {
+            if let progress = manager.progress {
+                Text(progress.text)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 16)
+                    .background(ChromeColor.darkIcon, in: .rect(cornerRadius: 12))
+                    .padding(12)
+                    .transition(.crossfade)
+            } else if let notice {
                 content(notice).id(notice.id).transition(.crossfade)
             }
         }
         .motion(Motion.quick, value: notice?.id)
+        .motion(Motion.quick, value: manager.progress == nil)
         .task(id: notice?.id) {
             guard let id = notice?.id else { return }
             try? await Task.sleep(for: .seconds(MessageTime.seconds(6)))
@@ -301,9 +336,12 @@ struct PagePlacePicker: View {
 
     private func others(in library: LibraryModel) -> some View {
         let targets = library.pageTargets(except: model.document.id, matching: search)
+        let working = working
+        let choose: @MainActor (PagePlace) -> Void = { send(to: $0) }
         return Section("Other notebooks") {
-            ForEach(targets) { target in
-                row(.notebook(target.id), title: target.title, detail: target.folder, isLocked: target.isLocked)
+            ForEach(targets) { @Sendable target in
+                PlaceRow(place: .notebook(target.id), title: target.title, detail: target.folder,
+                         isLocked: target.isLocked, working: working, choose: choose)
             }
             if targets.isEmpty {
                 Text(search.isEmpty ? "There are no other notebooks yet." : "No notebook has this name.")
@@ -312,23 +350,8 @@ struct PagePlacePicker: View {
         }
     }
 
-    private func row(_ place: PagePlace, title: String, detail: String? = nil, isLocked: Bool = false) -> some View {
-        Button { send(to: place) } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(ChromeColor.ink)
-                    if let detail { Text(detail).font(.footnote).foregroundStyle(ChromeColor.quiet) }
-                }
-                Spacer()
-                if working == place {
-                    ProgressView()
-                } else if isLocked {
-                    PageIcon.locked.image.foregroundStyle(ChromeColor.quiet).accessibilityLabel("Locked")
-                }
-            }
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-        }
+    private func row(_ place: PagePlace, title: String, detail: String? = nil) -> some View {
+        PlaceRow(place: place, title: title, detail: detail, isLocked: false, working: working) { send(to: $0) }
     }
 
     private func send(to place: PagePlace) {
@@ -347,6 +370,46 @@ struct PagePlacePicker: View {
     }
 }
 
+private struct PlaceRow: View {
+    let place: PagePlace
+    let title: String
+    let detail: String?
+    let isLocked: Bool
+    /// The place that pages are on their way to.
+    let working: PagePlace?
+    let choose: @MainActor (PagePlace) -> Void
+
+    /// SwiftUI may make this view off the main thread.
+    nonisolated init(place: PagePlace, title: String, detail: String?, isLocked: Bool, working: PagePlace?,
+                     choose: @escaping @MainActor (PagePlace) -> Void) {
+        self.place = place
+        self.title = title
+        self.detail = detail
+        self.isLocked = isLocked
+        self.working = working
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(place) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(ChromeColor.ink)
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(ChromeColor.quiet) }
+                }
+                Spacer()
+                if working == place {
+                    ProgressView()
+                } else if isLocked {
+                    PageIcon.locked.image.foregroundStyle(ChromeColor.quiet).accessibilityLabel("Locked")
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+    }
+}
+
 /// Pages stay here until they are recovered or deleted for good.
 struct DeletedPagesSheet: View {
     let model: EditorModel
@@ -357,6 +420,11 @@ struct DeletedPagesSheet: View {
     var body: some View {
         let deleted = Array(model.document.deleted.reversed())
         let ratio = PageGridLayout.slotRatio(for: deleted.map(\.page))
+        let owner = model
+        let erase: @MainActor (PageID) -> Void = { id in
+            chosen = id
+            isErasing = true
+        }
         NavigationStack {
             ScrollView {
                 Text(deleted.isEmpty ? "There are no deleted pages."
@@ -366,7 +434,9 @@ struct DeletedPagesSheet: View {
                     .multilineTextAlignment(.center)
                     .padding([.horizontal, .top], 16)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 16, alignment: .top)], spacing: 20) {
-                    ForEach(deleted) { cell($0, slotRatio: ratio) }
+                    ForEach(deleted) { @Sendable page in
+                        DeletedPageCell(model: owner, page: page, slotRatio: ratio, erase: erase)
+                    }
                 }
                 .padding(16)
                 .motion(Motion.standard, value: deleted.map(\.id))
@@ -382,10 +452,26 @@ struct DeletedPagesSheet: View {
             Text("This cannot be undone.")
         }
     }
+}
 
-    private func cell(_ page: NotebookOutline.DeletedPage, slotRatio: CGFloat) -> some View {
+private struct DeletedPageCell: View {
+    let model: EditorModel
+    let page: NotebookOutline.DeletedPage
+    let slotRatio: CGFloat
+    let erase: @MainActor (PageID) -> Void
+
+    /// SwiftUI may make this view off the main thread.
+    nonisolated init(model: EditorModel, page: NotebookOutline.DeletedPage, slotRatio: CGFloat,
+                     erase: @escaping @MainActor (PageID) -> Void) {
+        self.model = model
+        self.page = page
+        self.slotRatio = slotRatio
+        self.erase = erase
+    }
+
+    var body: some View {
         let date = PageDateWords.deleted(page.date)
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             PageTile(model: model, page: page.page, slotRatio: slotRatio)
                 .accessibilityElement()
                 .accessibilityLabel("Page \(page.index + 1). \(date)")
@@ -396,10 +482,7 @@ struct DeletedPagesSheet: View {
                 .padding(.top, 6)
                 .accessibilityHidden(true)
             Button { model.recoverPages([page.id]) } label: { action("Recover", color: ChromeColor.accent) }
-            Button {
-                chosen = page.id
-                isErasing = true
-            } label: { action("Delete for good", color: .red) }
+            Button { erase(page.id) } label: { action("Delete for good", color: .red) }
         }
         .buttonStyle(ChromeButtonStyle())
     }

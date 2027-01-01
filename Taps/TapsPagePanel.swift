@@ -4,13 +4,12 @@ import XCTest
 final class TapsPagePanel: TapCase {
     // MARK: Panel
 
-    func testOutlineAndAudio() {
+    func testOutline() {
         startInNotebook()
         addPage()
         expect("the second page is open") { $0.pages == 2 && $0.page == 1 }
         openPanel()
-        tap("Audio")
-        XCTAssertTrue(app.staticTexts["No recordings yet"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Audio"].exists, "nothing is offered that does not work yet")
         tap("Outline")
         let hint = app.staticTexts["Give pages a title to find them here."]
         XCTAssertTrue(hint.waitForExistence(timeout: 3))
@@ -42,6 +41,28 @@ final class TapsPagePanel: TapCase {
         answer("   ", with: "Save")
         XCTAssertTrue(hint.waitForExistence(timeout: 3), "a title of spaces is no title")
         shoot("title-of-spaces")
+    }
+
+    /// The panel and the overview once closed the app.
+    func testOpenAndCloseWithManyPages() {
+        startDemo("many")
+        expect("there are many pages") { $0.pages == 45 }
+        for round in 1...15 {
+            openPanel()
+            XCTAssertTrue(thumbnail(1).waitForExistence(timeout: 5), "round \(round): the panel has pages")
+            tap("Page overview")
+            XCTAssertTrue(app.buttons["Select pages"].waitForExistence(timeout: 5), "round \(round): the overview opens")
+            if round.isMultiple(of: 3) {
+                app.swipeUp(velocity: .fast)
+                app.swipeDown(velocity: .fast)
+            }
+            app.navigationBars.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Select pages"].waitForNonExistence(timeout: 5), "round \(round): it closes")
+            tap("Page panel")
+            XCTAssertTrue(app.buttons["Outline"].waitForNonExistence(timeout: 5), "round \(round): the panel closes")
+            guard app.state == .runningForeground else { return XCTFail("the app closed in round \(round)") }
+        }
+        expect("all pages are still there") { $0.pages == 45 }
     }
 
     func testBookmarks() {

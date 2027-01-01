@@ -84,6 +84,23 @@ final class TapsPageManager: TapCase {
         }
     }
 
+    func testUndoAfterTurning() throws {
+        startInNotebook()
+        draw(from: (0.2, 0.2), to: (0.6, 0.2))
+        draw(from: (0.2, 0.4), to: (0.6, 0.4))
+        let before = try state
+        openOverview()
+        select(1)
+        tap("Turn")
+        closeOverview()
+        expect("the page was turned") { abs($0.pageWidth - before.pageHeight) < 0.5 && $0.canUndo }
+        tap("Undo")
+        expect("undo takes the last line") { $0.strokes == 1 && $0.canRedo }
+        shoot("undone")
+        tap("Redo")
+        expect("redo brings it back") { $0.strokes == 2 }
+    }
+
     func testTurnOnlyTheSelectedPage() throws {
         startInNotebook()
         let before = try state
@@ -144,6 +161,35 @@ final class TapsPageManager: TapCase {
         closeOverview()
         check(strokes: [0, 2, 1])
         expect("nothing was lost") { $0.pages == 3 && $0.deleted == 0 }
+    }
+
+    func testDragSelectedPagesTogether() {
+        startThreePages()
+        openOverview()
+        select(1)
+        tapPage(2)
+        checkTitle("2 selected")
+        // Longer would open the menu, and the finger would slide over its items.
+        page(1).press(forDuration: 0.55, thenDragTo: page(3), withVelocity: .default, thenHoldForDuration: 0.6)
+        shoot("dragged-two")
+        closeOverview()
+        check(strokes: [0, 1, 2])
+    }
+
+    func testTurnManyPages() throws {
+        startDemo("many")
+        let before = try state
+        openOverview()
+        tap("Select pages")
+        tap("Select all")
+        checkTitle("45 selected")
+        tap("Turn")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Turning pages'")).firstMatch
+            .waitForNonExistence(timeout: 30), "it finishes")
+        closeOverview()
+        expect("the page on screen was turned once", within: 20) {
+            $0.pages == 45 && abs($0.pageWidth - before.pageHeight) < 0.5
+        }
     }
 
     /// Behind itself there is nowhere to go, so nothing may claim that the page moved.

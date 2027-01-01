@@ -20,12 +20,20 @@ final class AppWindow {
     /// Just after leaving a notebook. A second tap on the button that led here must not hit what lies there now.
     private(set) var isArriving = false
     @ObservationIgnored private var arrival: ContinuousClock.Instant?
+    /// Locked notebooks in the tabs that ask for the passcode again before they show a page.
+    private(set) var closedOff: Set<NotebookID> = []
+    @ObservationIgnored private var isAsking = false
+    /// When the app went to the background.
+    @ObservationIgnored private var left: ContinuousClock.Instant?
+    @ObservationIgnored private(set) lazy var imports = FileImports(window: self)
 
     init(library: LibraryModel) { self.library = library }
 
     /// Asks for the passcode first when the notebook is locked.
     func open(_ id: NotebookID) async {
-        guard await library.unlock(id), let document = await library.document(for: id) else { return }
+        guard await library.unlock(id) else { return }
+        closedOff.remove(id)
+        guard let document = await library.document(for: id) else { return }
         show(document)
     }
 
@@ -57,6 +65,7 @@ final class AppWindow {
         editor?.finishEditing()
         library.noteLastChanges()
         Motion.perform(Motion.standard) { showsLibrary = true }
+        closeOff()
         remember()
         isArriving = true
         arrival = .now
@@ -67,14 +76,67 @@ final class AppWindow {
         Task { await library.flush() }
     }
 
-    /// Back to the notebook that was on screen.
+    /// Back to the notebook that was on screen. A locked one asks first.
     func returnToEditor() {
         // The way back lies where "+" was, so a late second tap would undo the first.
-        if let arrival, arrival.duration(to: .now) < .milliseconds(800) { return }
+        if let arrival, arrival.duration(to: .now) < .milliseconds(450) { return }
         guard editor != nil else { return }
+        guard asksAgain else { return showEditor() }
+        Task { if await unlockEditor(), editor != nil { showEditor() } }
+    }
+
+    private func showEditor() {
         Motion.perform(Motion.standard) { showsLibrary = false }
         remember()
     }
+
+    // MARK: Lock
+
+    /// True when the notebook in front must not show its pages yet.
+    var asksAgain: Bool {
+        guard let id = editor?.document.id else { return false }
+        return closedOff.contains(id) && isLocked(id)
+    }
+
+    func cover(isInFront: Bool) -> PageCover {
+        guard let editor, !showsLibrary, isLocked(editor.document.id) else { return .none }
+        if asksAgain { return .asking }
+        return isInFront ? .none : .hidden
+    }
+
+    /// Asks for the passcode where that is needed. False when it was refused, or is being asked for already.
+    @discardableResult
+    func unlockEditor() async -> Bool {
+        guard asksAgain, let id = editor?.document.id else { return true }
+        guard !isAsking else { return false }
+        isAsking = true
+        defer { isAsking = false }
+        guard await library.unlock(id) else { return false }
+        closedOff.remove(id)
+        return editor?.document.id == id
+    }
+
+    func leaveApp(at time: ContinuousClock.Instant = .now) { if left == nil { left = time } }
+
+    /// After more than a minute somebody else may hold the iPad.
+    func returnToApp(at time: ContinuousClock.Instant = .now) {
+        guard let left else { return }
+        self.left = nil
+        guard left.duration(to: time) > .seconds(60) else { return }
+        closeOff()
+        if asksAgain, !showsLibrary { editor?.finishEditing() }
+    }
+
+    private func isLocked(_ id: NotebookID) -> Bool { library.notebook(id)?.isLocked == true }
+
+    private func closeOff() {
+        for document in editor?.workspace.documents ?? [] where isLocked(document.id) { closedOff.insert(document.id) }
+    }
+
+    // MARK: Tabs
+
+    /// Another window has opened a notebook that was open here.
+    func wasTaken(_ title: String) { imports.message = "\u{201C}\(title)\u{201D} is now open in another window." }
 
     private func closeTab(_ id: NotebookID) {
         guard let editor, let document = editor.workspace.documents.first(where: { $0.id == id }) else { return }
@@ -95,6 +157,7 @@ final class AppWindow {
     private func tabsChanged() {
         let open = Set(editor?.workspace.documents.map(\.id) ?? [])
         for id in memory.tabs where !open.contains(id) { library.release(id) }
+        closedOff.formIntersection(open)
         remember()
         Task { await library.flush() }
     }

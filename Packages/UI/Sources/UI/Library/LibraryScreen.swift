@@ -26,8 +26,8 @@ enum LibraryIcon: String, CaseIterable {
     case importFile = "square.and.arrow.down"
     case picture = "photo"
     case camera
-    case scan = "doc.viewfinder"
-    case record = "mic"
+    case share = "square.and.arrow.up"
+    case newWindow = "macwindow.badge.plus"
     case rename = "pencil"
     case duplicate = "doc.on.doc"
     case lock = "lock.fill"
@@ -79,17 +79,9 @@ struct LibraryScreen: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let isWide = geometry.size.width >= LibraryLayout.wide
-            let showsSidebar = isWide && !state.hidesSidebar
-            HStack(spacing: 0) {
-                if showsSidebar { LibrarySidebar(state: state).slides(from: .leading) }
-                LibraryContent(window: window, state: state, version: version, isWide: isWide,
-                               width: geometry.size.width - (showsSidebar ? LibraryLayout.sidebar : 0))
-            }
-            .motion(Motion.panel, value: showsSidebar)
-            .onChange(of: isWide) { state.isSidebarOpen = false }
-            .overlay { LibrarySidebarOverlay(state: state, isShown: !isWide && state.isSidebarOpen) }
+        let window = window, state = state, version = version
+        GeometryReader { @Sendable geometry in
+            LibraryBody(window: window, state: state, version: version, width: geometry.size.width)
         }
         // The status bar text is always light, so what lies behind it stays dark.
         .background(ChromeColor.tabs, ignoresSafeAreaEdges: .all)
@@ -103,15 +95,44 @@ struct LibraryScreen: View {
     }
 }
 
+/// The sidebar beside the content, or over it in a narrow window.
+private struct LibraryBody: View {
+    let window: AppWindow
+    let state: LibraryState
+    let version: String
+    let width: CGFloat
+
+    nonisolated init(window: AppWindow, state: LibraryState, version: String, width: CGFloat) {
+        self.window = window
+        self.state = state
+        self.version = version
+        self.width = width
+    }
+
+    var body: some View {
+        let isWide = width >= LibraryLayout.wide
+        let showsSidebar = isWide && !state.hidesSidebar
+        HStack(spacing: 0) {
+            if showsSidebar { LibrarySidebar(state: state).slides(from: .leading) }
+            LibraryContent(window: window, state: state, version: version, isWide: isWide,
+                           width: width - (showsSidebar ? LibraryLayout.sidebar : 0))
+        }
+        .motion(Motion.panel, value: showsSidebar)
+        .onChange(of: isWide) { state.isSidebarOpen = false }
+        .overlay { LibrarySidebarOverlay(state: state, isShown: !isWide && state.isSidebarOpen) }
+    }
+}
+
 // MARK: - Sidebar
 
 struct LibrarySidebar: View {
     let state: LibraryState
 
     var body: some View {
+        let state = state
         ScrollView {
             VStack(spacing: 2) {
-                ForEach(LibraryState.Tab.allCases) { row($0) }
+                ForEach(LibraryState.Tab.allCases) { @Sendable tab in SidebarRow(state: state, tab: tab) }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 14)
@@ -121,10 +142,20 @@ struct LibrarySidebar: View {
         .frame(width: LibraryLayout.sidebar)
         .background(ChromeColor.tabs, ignoresSafeAreaEdges: [.leading, .vertical])
     }
+}
 
-    private func row(_ tab: LibraryState.Tab) -> some View {
+private struct SidebarRow: View {
+    let state: LibraryState
+    let tab: LibraryState.Tab
+
+    nonisolated init(state: LibraryState, tab: LibraryState.Tab) {
+        self.state = state
+        self.tab = tab
+    }
+
+    var body: some View {
         let isOn = state.tab == tab
-        return Button { Motion.perform(Motion.quick) { state.show(tab) } } label: {
+        Button { Motion.perform(Motion.quick) { state.show(tab) } } label: {
             HStack(spacing: 12) {
                 tab.icon.image.frame(width: 26)
                 Text(tab.rawValue).fontWeight(isOn ? .semibold : .regular)
@@ -184,6 +215,9 @@ private struct LibraryContent: View {
                     .transition(.crossfade)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+            // Files and pictures from other apps. Notebooks and folders that are dragged have their own places.
+            .onDrop(of: state.takesFiles ? DroppedFiles.types : [], isTargeted: nil) { state.drop($0) }
         }
         .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.bottom, .trailing])
         .overlay(alignment: .bottom) { LibraryBottom(state: state) }
@@ -239,7 +273,7 @@ struct LibraryBottom: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if let busy = state.busy {
+            if let busy = state.busy ?? state.opening {
                 HStack(spacing: 12) {
                     ProgressView()
                     Text(busy).foregroundStyle(ChromeColor.ink)
@@ -260,7 +294,7 @@ struct LibraryBottom: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 16)
         .motion(Motion.standard, value: state.toast?.id)
-        .motion(Motion.standard, value: state.busy)
+        .motion(Motion.standard, value: state.busy ?? state.opening)
         .motion(Motion.standard, value: state.selection == nil)
     }
 }
@@ -376,6 +410,7 @@ struct DropTarget: ViewModifier {
 
 private struct LibraryQuestions: ViewModifier {
     @Bindable var state: LibraryState
+    @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
         content
@@ -405,6 +440,7 @@ private struct LibraryQuestions: ViewModifier {
         case .noPasscode: "This iPad has no passcode"
         case .delete(_, let name): "Delete \u{201C}\(name)\u{201D} for good?"
         case .emptyTrash: "Delete everything in the trash?"
+        case .cameraRefused: "Inkwell may not use the camera"
         case nil: ""
         }
     }
@@ -419,6 +455,7 @@ private struct LibraryQuestions: ViewModifier {
         case .noPasscode:
             "Locked notebooks open with the passcode of the iPad. Set one in the Settings app of the iPad first."
         case .delete, .emptyTrash: "This cannot be undone."
+        case .cameraRefused: "You can allow it in the Settings app of the iPad."
         }
     }
 
@@ -435,6 +472,11 @@ private struct LibraryQuestions: ViewModifier {
         case .emptyTrash:
             Button("Cancel", role: .cancel) {}
             Button("Empty trash", role: .destructive) { Task { await state.emptyTrash() } }
+        case .cameraRefused:
+            Button("Not now", role: .cancel) {}
+            Button("Open Settings") {
+                if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+            }
         }
     }
 }
@@ -443,13 +485,14 @@ private struct LibrarySheets: ViewModifier {
     @Bindable var state: LibraryState
 
     func body(content: Content) -> some View {
-        content.sheet(item: $state.sheet) { sheet in
+        content.sheet(item: $state.sheet, onDismiss: { state.sheetHasClosed() }) { sheet in
             switch sheet {
             case .newNotebook: NotebookSheet(state: state)
             case .newFolder: FolderSheet(state: state, folder: nil)
             case .look(let id): FolderSheet(state: state, folder: state.library.folder(id))
             case .cover(let id): CoverSheet(state: state, id: id)
             case .move(let picks): MoveSheet(state: state, picks: picks)
+            case .share: if let document = state.shared { ShareSheet(document: document, page: nil) }
             case .notes(let title, let notes): NotesSheet(title: title, notes: notes)
             }
         }
@@ -462,7 +505,8 @@ private struct LibraryPickers: ViewModifier {
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $state.isPickingFile,
-                          allowedContentTypes: state.filePurpose == .outsideFolder ? [.folder] : [.item]) { result in
+                          allowedContentTypes: state.filePurpose == .outsideFolder ? [.folder] : [.item],
+                          allowsMultipleSelection: state.filePurpose == .anything || state.filePurpose == .goodNotes) { result in
                 Task { await state.take(result) }
             }
             .modifier(NewPictures(state: state))

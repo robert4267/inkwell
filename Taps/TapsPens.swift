@@ -147,6 +147,8 @@ final class TapsPens: TapCase {
 
     func testQuickColoursAndPresets() throws {
         startInNotebook()
+        // The row slides in.
+        pause()
         // The first is in use already, and another tap on it would open the colours.
         var used: Set<String> = [try state.color]
         for color in pillColors().dropFirst() {
@@ -191,29 +193,64 @@ final class TapsPens: TapCase {
         startInNotebook()
         tap("More colours")
         XCTAssertTrue(app.staticTexts["Quick colours"].waitForExistence(timeout: 5))
-        for slot in [5, 7, 9, 10, 11, 14] {
+        for slot in [1, 3, 5, 7, 8, 9, 10, 11, 12, 13] where quickColors().count < 12 {
             let presets = presetColors()
             guard presets.indices.contains(slot) else { return XCTFail("preset \(slot) is missing") }
             press(presets[slot])
             pause()
         }
-        XCTAssertEqual(quickColors().count, 8, "the row holds eight")
-        XCTAssertTrue(quickColors().last?.isSelected == true, "the newest is in the row")
+        XCTAssertEqual(quickColors().count, 12, "the row holds twelve")
+        let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The row is full'")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "the popover says that the row is full")
+        // A colour that is not in the row yet.
+        let row = quickColors().map(\.label)
+        guard let new = presetColors().last(where: { !row.contains($0.label) }) else {
+            return XCTFail("every preset is in the row")
+        }
+        press(new)
+        pause()
+        XCTAssertEqual(quickColors().map(\.label), row, "a full row loses no colour")
+        XCTAssertFalse(quickColors().contains { $0.isSelected }, "the new colour is used all the same")
         shoot("full-row")
-        for left in (1...7).reversed() {
+        for left in (1...11).reversed() {
             guard let badge = badges().first else { return XCTFail("no badge to remove a colour") }
             press(badge)
             pause()
             XCTAssertEqual(quickColors().count, left, "one colour less")
         }
         XCTAssertTrue(badges().isEmpty, "the last colour cannot be removed")
-        XCTAssertTrue(quickColors().first?.isSelected == true, "the last colour is in use")
         closeColours()
         XCTAssertEqual(pillColors().count, 1)
     }
 
+    /// Choosing a colour that is in the row already moves on to that one. The first stays as it was.
+    func testReplacingWithAColourOfTheRow() throws {
+        startInNotebook()
+        // The row slides in.
+        pause()
+        guard let second = pillColors().dropFirst().first else { return XCTFail("no second colour") }
+        press(second)
+        pause()
+        press(second)
+        XCTAssertTrue(app.staticTexts["Quick colours"].waitForExistence(timeout: 5))
+        let old = quickColors()
+        guard let known = presetColors().first(where: { $0.label == old.first?.label }) else {
+            return XCTFail("the first colour is not one of the presets")
+        }
+        press(known)
+        pause()
+        XCTAssertTrue(quickColors().first?.isSelected == true, "it is used from its own place")
+        press(presetColors()[7])
+        pause()
+        let new = quickColors()
+        XCTAssertEqual(new.dropFirst().map(\.label), old.dropFirst().map(\.label), "the others are untouched")
+        XCTAssertNotEqual(new.first?.label, old.first?.label, "the one in use was replaced")
+    }
+
     func testReplaceReorderAndRemove() throws {
         startInNotebook()
+        // The row slides in.
+        pause()
         guard let second = pillColors().dropFirst().first else { return XCTFail("no second colour") }
         press(second)
         pause()

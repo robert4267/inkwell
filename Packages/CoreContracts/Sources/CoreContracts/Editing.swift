@@ -87,6 +87,8 @@ public protocol ShapeRecognizing: Sendable {
 public protocol ScribbleDetecting: Sendable {
     /// Strokes a fast back-and-forth scribble wants gone. Empty for normal writing.
     func targets(of scribble: Stroke, in page: PageDocument) -> [StrokeID]
+    /// Typed text and shapes it wants gone. Never pictures or notes, because people write on them.
+    func itemTargets(of scribble: Stroke, in page: PageDocument) -> [ItemID]
 }
 
 /// Draws everything below the ink except the plain paper colour.

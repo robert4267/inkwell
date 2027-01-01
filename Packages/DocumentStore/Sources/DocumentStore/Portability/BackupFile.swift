@@ -157,10 +157,11 @@ enum BackupFile {
 }
 
 /// File coordination, so that iCloud Drive and other apps do not interfere halfway.
-enum FileAccess {
+public enum FileAccess {
     private enum Purpose { case read, replace, delete }
 
-    static func reading<Value>(_ url: URL, _ work: (URL) throws -> Value) throws -> Value {
+    /// Waits until the file is there in full, so keep it off the main thread.
+    public static func reading<Value>(_ url: URL, _ work: (URL) throws -> Value) throws -> Value {
         try coordinate(url, for: .read, work)
     }
 

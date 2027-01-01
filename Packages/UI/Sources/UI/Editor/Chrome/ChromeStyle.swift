@@ -23,12 +23,12 @@ enum ChromeColor {
 enum ChromeIcon: String, CaseIterable, Sendable {
     case home = "house"
     case close = "xmark"
+    case closeOthers = "xmark.square"
     case chevron = "chevron.down"
     case plus
     case notebook = "book.closed"
     case checkmark
     case panel = "sidebar.left"
-    case search = "magnifyingglass"
     case readOnly = "eye"
     case accessories = "slider.horizontal.3"
     case overflow = "square.grid.2x2"
@@ -65,7 +65,6 @@ enum ChromeIcon: String, CaseIterable, Sendable {
     case bookmark
     case bookmarked = "bookmark.fill"
     case outline = "list.bullet"
-    case audio = "waveform"
     case overview = "arrow.up.left.and.arrow.down.right"
     case duplicate = "doc.on.doc"
     case paste = "doc.on.clipboard"
@@ -288,7 +287,7 @@ struct PopoverBody<Content: View>: View {
         ScrollView {
             content
                 .padding(16)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .onGeometryChange(for: CGFloat.self) { @Sendable in $0.size.height.rounded(.up) } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)

@@ -129,14 +129,14 @@ struct NotebookPicture: View {
     }
 
     let info: NotebookInfo
-    let store: any LibraryStoring
+    let library: LibraryModel
     /// The first page of the notebook while it is open in this window.
     let openPage: PageID?
     @State private var page: UIImage?
 
-    init(info: NotebookInfo, store: any LibraryStoring, openPage: PageID? = nil) {
+    init(info: NotebookInfo, library: LibraryModel, openPage: PageID? = nil) {
         self.info = info
-        self.store = store
+        self.library = library
         self.openPage = openPage
         _page = State(initialValue: FirstPages.shared.known(info.id))
     }
@@ -160,7 +160,9 @@ struct NotebookPicture: View {
         }
         .task(id: Request(id: info.id, edited: info.edited, showsPage: design == nil)) {
             guard design == nil else { return }
-            let picture = await FirstPages.shared.picture(of: info, openPage: openPage, from: store)
+            // A copy that was just made is not on disk yet.
+            await library.saved()
+            let picture = await FirstPages.shared.picture(of: info, openPage: openPage, from: library.store)
             if !Task.isCancelled, let picture { page = picture }
         }
     }

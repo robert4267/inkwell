@@ -44,6 +44,16 @@ struct PageNotice: Identifiable {
     let deletion: Deletion?
 }
 
+/// How far work on many pages has come.
+struct PageProgress: Equatable {
+    /// Such as "Turning".
+    let verb: String
+    let done: Int
+    let total: Int
+
+    var text: String { "\(verb) pages: \(done) of \(total)" }
+}
+
 /// Selecting, turning, copying, moving and deleting pages. Shared by the page panel and its overview.
 @MainActor
 @Observable
@@ -58,6 +68,10 @@ final class PageManager {
     /// Quarter turns made here. Lets a thumbnail turn while its new picture is on the way.
     private(set) var turns: [PageID: Int] = [:]
     private var latestNotice: PageNotice?
+    /// Nil unless many pages are being changed right now.
+    private(set) var progress: PageProgress?
+    /// More pages than this are changed one after another, so that the app can still be used meanwhile.
+    static let atOnce = 8
 
     nonisolated static func count(_ pages: Int) -> String { pages == 1 ? "1 page" : "\(pages) pages" }
 
@@ -96,15 +110,59 @@ final class PageManager {
 
     /// A quarter clockwise.
     func turn(_ ids: Set<PageID>, in model: EditorModel) {
+        guard ids.count > Self.atOnce else { return turnNow(ids, in: model) }
+        workThrough(ids, in: model, verb: "Turning") { self.turnNow([$0], in: model) }
+    }
+
+    private func turnNow(_ ids: Set<PageID>, in model: EditorModel) {
         model.turnPages(ids)
         for id in ids where !model.document.unreadable.contains(id) { turns[id, default: 0] += 1 }
+    }
+
+    /// Reads each page off the main thread, and takes a short break after it.
+    private func workThrough(_ ids: Set<PageID>, in model: EditorModel, verb: String,
+                             step: @escaping @MainActor (PageID) -> Void) {
+        guard progress == nil else { return }
+        let document = model.document, order = document.inOrder(ids)
+        progress = PageProgress(verb: verb, done: 0, total: order.count)
+        Task {
+            for (i, id) in order.enumerated() {
+                await document.prepare(id)
+                guard model.document === document else {
+                    show("Stopped after \(i) of \(Self.count(order.count)).", in: document)
+                    break
+                }
+                if document.index(of: id) != nil { step(id) }
+                progress = PageProgress(verb: verb, done: i + 1, total: order.count)
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+            progress = nil
+        }
+    }
+
+    /// Like `EditorModel.copies`, but many pages do not hold up the app. Nil when another notebook came to the front.
+    private func copies(of ids: Set<PageID>, in model: EditorModel) async -> [PageDocument]? {
+        guard ids.count > Self.atOnce else { return model.copies(of: ids) }
+        let document = model.document
+        var all: [PageDocument] = []
+        for id in document.inOrder(ids) {
+            await document.prepare(id)
+            guard model.document === document else { return nil }
+            all += model.copies(of: [id])
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return model.document === document ? all : nil
     }
 
     /// Each copy lands right after its page.
     func duplicate(_ ids: Set<PageID>, in model: EditorModel) {
         // The bar still takes a second tap while it goes away.
-        guard !justStopped else { return }
-        for id in model.document.inOrder(ids) { model.duplicatePage(id) }
+        guard !justStopped, progress == nil else { return }
+        if ids.count > Self.atOnce {
+            workThrough(ids, in: model, verb: "Duplicating") { model.duplicatePage($0) }
+        } else {
+            for id in model.document.inOrder(ids) { model.duplicatePage(id) }
+        }
         finish(ids)
     }
 
@@ -144,7 +202,7 @@ final class PageManager {
             show("\(Self.count(ids.count)) moved.", in: document)
             return .done
         }
-        let copies = model.copies(of: ids)
+        guard let copies = await copies(of: ids, in: model) else { return .cancelled }
         guard !copies.isEmpty else { return Self.unreadable }
         document.insert(copies, at: place == .afterCurrent ? document.currentIndex + 1 : document.pages.count)
         finish(ids)
@@ -159,7 +217,7 @@ final class PageManager {
         let document = model.document
         guard await library.unlock(target, reason: "Add pages to a locked notebook") else { return .cancelled }
         guard model.document === document else { return .cancelled }
-        let copies = model.copies(of: ids)
+        guard let copies = await copies(of: ids, in: model) else { return .cancelled }
         // Damaged pages are not copied, so they must not go either.
         let copied = ids.subtracting(document.unreadable)
         guard !copies.isEmpty, !copied.isEmpty else { return Self.unreadable }

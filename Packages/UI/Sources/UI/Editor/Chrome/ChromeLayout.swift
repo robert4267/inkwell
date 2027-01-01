@@ -8,8 +8,8 @@ struct BarLayout: Equatable, Sendable {
     /// Between the left, centre and right groups.
     static let groupGap: CGFloat = 8
 
-    /// Search and share. They move into the More menu first.
-    let showsMinorButtons: Bool
+    /// It is the first to go. The More menu always has it.
+    let showsShare: Bool
     let showsReadOnly: Bool
     let tools: [ToolKind]
     /// Tools behind the overflow button, which also holds the accessories. Empty when all fit.
@@ -23,10 +23,10 @@ struct BarLayout: Equatable, Sendable {
 
         // Page panel, add page, more, and accessories or overflow are always there.
         let fixed = 4
-        showsMinorButtons = slots >= fixed + 3 + wanted.count
+        showsShare = slots >= fixed + 2 + wanted.count
         let comfortable = slots - fixed - 1
         showsReadOnly = comfortable >= min(3, wanted.count)
-        let room = max(1, showsMinorButtons ? wanted.count : showsReadOnly ? comfortable : slots - fixed)
+        let room = max(1, showsShare ? wanted.count : showsReadOnly ? comfortable : slots - fixed)
 
         var shown = Array(wanted.prefix(room))
         if !shown.contains(active), wanted.contains(active) { shown[shown.count - 1] = active }
@@ -116,6 +116,8 @@ enum PaletteLayout {
     static let innerRadius: CGFloat = 58
     static let outerRadius: CGFloat = 106
     static let radius: CGFloat = 132
+    /// More quick colours would overlap on the inner ring. The first ones show.
+    static let maxColors = 8
 
     /// Offsets from the centre, clockwise from the top.
     static func offsets(count: Int, radius: CGFloat) -> [CGSize] {

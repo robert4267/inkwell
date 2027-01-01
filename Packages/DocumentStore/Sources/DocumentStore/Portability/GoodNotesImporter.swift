@@ -15,6 +15,32 @@ public struct ImportedNotebook: Sendable {
         self.pages = pages
         self.notes = notes
     }
+
+    /// What came over, in one sentence for the user.
+    public var summary: String {
+        var strokes = 0, pictures = 0, texts = 0, shapes = 0, stickyNotes = 0
+        for page in pages {
+            strokes += page.strokes.count
+            for item in page.items {
+                switch item.content {
+                case .image: pictures += 1
+                case .text: texts += 1
+                case .shape: shapes += 1
+                case .stickyNote: stickyNotes += 1
+                }
+            }
+        }
+        func count(_ number: Int, _ one: String, _ many: String) -> String? {
+            number == 0 ? nil : "\(number) \(number == 1 ? one : many)"
+        }
+        let parts = [
+            count(pages.count, "page", "pages"), count(strokes, "pen stroke", "pen strokes"),
+            count(pictures, "picture", "pictures"), count(texts, "text box", "text boxes"),
+            count(shapes, "shape", "shapes"), count(stickyNotes, "sticky note", "sticky notes"),
+        ].compactMap { $0 }
+        let list = parts.count < 2 ? parts.joined() : parts.dropLast().joined(separator: ", ") + " and " + (parts.last ?? "")
+        return "Brought in: \(list)."
+    }
 }
 
 enum GoodNotesError: LocalizedError {
@@ -31,7 +57,8 @@ public enum GoodNotesImporter {
     private static let largestPage = 128 << 20
 
     /// `file` may come from a file picker and may still have to be downloaded.
-    public static func read(_ file: URL) async throws -> ImportedNotebook {
+    /// `progress` hears how many pages are done, and of how many.
+    public static func read(_ file: URL, progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> ImportedNotebook {
         let isOpen = file.startAccessingSecurityScopedResource()
         defer { if isOpen { file.stopAccessingSecurityScopedResource() } }
         let folder = FileManager.default.temporaryDirectory
@@ -39,10 +66,11 @@ public enum GoodNotesImporter {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let name = file.deletingPathExtension().lastPathComponent
-        return try FileAccess.reading(file) { try read(ZipReader(url: $0), name: name, folder: folder) }
+        return try FileAccess.reading(file) { try read(ZipReader(url: $0), name: name, folder: folder, progress: progress) }
     }
 
-    private static func read(_ reader: ZipReader, name: String, folder: URL) throws -> ImportedNotebook {
+    private static func read(_ reader: ZipReader, name: String, folder: URL,
+                             progress: (@Sendable (Int, Int) -> Void)?) throws -> ImportedNotebook {
         let root = try Self.root(of: reader)
         func content(_ file: String) throws -> Data? {
             guard let entry = reader.entry(root + file) else { return nil }
@@ -60,6 +88,7 @@ public enum GoodNotesImporter {
             pages.append(try autoreleasepool {
                 try document(page, reader: reader, root: root, assets: assets, losses: &losses)
             })
+            progress?(pages.count, index.pages.count)
         }
 
         var notes = losses.notes
@@ -88,11 +117,12 @@ public enum GoodNotesImporter {
         if page.isTurned { losses.turnedPages += 1 }
         var paper = Paper()
         var paperSize: CGSize?
-        if let id = page.background, let asset = try assets.asset(id, page: max(page.backgroundPage, 1)) {
+        let number = max(page.backgroundPage, 1)
+        if let id = page.background, let asset = try assets.asset(id, page: number) {
             // Dark paper decides how white and black ink are drawn.
-            paper = Paper(color: GoodNotesAssets.isDark(asset) ? .dark : .white,
-                          template: PaperTemplate(kind: .imported, asset: asset))
-            if asset.kind == .pdf { paperSize = AssetDrawing.naturalSize(of: asset) }
+            paper = Paper(color: GoodNotesAssets.isDark(asset, page: number) ? .dark : .white,
+                          template: PaperTemplate(kind: .imported, asset: asset, assetPage: asset.kind == .pdf ? number : nil))
+            if asset.kind == .pdf { paperSize = AssetDrawing.naturalSize(of: asset, page: number) }
         } else {
             losses.papers += 1
         }

@@ -238,6 +238,14 @@ public final class ViewportController: NSObject {
         }
     }
 
+    /// Follows a finger on a view that lies over the canvas. Stops at the edges of the page.
+    public func scroll(by way: CGVector) {
+        guard geometry.isReady else { return }
+        finishTurn()
+        let offset = scrollView.contentOffset
+        move(zoom: scrollView.zoomScale, offset: CGPoint(x: offset.x - way.dx, y: offset.y - way.dy), animated: false)
+    }
+
     /// Turns the page as if it had been dragged. Returns false when there is none on that side.
     @discardableResult
     public func turnPage(_ direction: PageTurn, animated: Bool = true) -> Bool {
@@ -265,7 +273,10 @@ public final class ViewportController: NSObject {
     /// True while fingers are scrolling or pinching.
     var isGesturing: Bool { scrollView.isDragging || isPinching }
 
-    var isMoving: Bool { isGesturing || scrollView.isDecelerating || turn != nil || glide != nil }
+    /// Without the short way to rest after a zoom, a turn or a move in code.
+    var isScrolling: Bool { isGesturing || scrollView.isDecelerating || turn != nil }
+
+    var isMoving: Bool { isScrolling || glide != nil }
 
     /// Freezes the page where it is seen, so nothing moves under the pencil.
     func pencilDidLand() {
@@ -284,6 +295,12 @@ public final class ViewportController: NSObject {
         report(jump: true)
     }
 
+    /// Only keeps fingers out. The page may still be on its way to what the zoom window shows.
+    func pencilDidLandElsewhere() {
+        cooldown?.cancel()
+        setFingersAllowed(false)
+    }
+
     func pencilDidLift(cooldown seconds: TimeInterval) {
         cooldown?.cancel()
         cooldown = Task { [weak self] in
@@ -293,8 +310,9 @@ public final class ViewportController: NSObject {
         }
     }
 
-    /// One finger scrolls unless it does the tool's work.
+    /// One finger scrolls unless it does the tool's work. While reading, the pencil scrolls too.
     func fingerRoleChanged() {
+        claimRecognizers()
         scrollView.panGestureRecognizer.minimumNumberOfTouches = input?.fingerActs == true ? 2 : 1
     }
 
@@ -319,7 +337,9 @@ public final class ViewportController: NSObject {
         for recognizer in [scrollView.panGestureRecognizer, scrollView.pinchGestureRecognizer] {
             guard let recognizer else { continue }
             if recognizer.view !== target { target.addGestureRecognizer(recognizer) }
-            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            var types = [UITouch.TouchType.direct]
+            if recognizer === scrollView.panGestureRecognizer, input?.tool == .readOnly { types.append(.pencil) }
+            recognizer.allowedTouchTypes = types.map { NSNumber(value: $0.rawValue) }
             if recognizer.isEnabled != fingersAllowed { recognizer.isEnabled = fingersAllowed }
         }
         // Adding the same target again has no effect.

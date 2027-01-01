@@ -6,8 +6,26 @@ struct RulerOverlay: View {
     let model: EditorModel
 
     var body: some View {
-        if let ruler = model.ruler { RulerSurface(model: model, ruler: ruler) }
+        if let ruler = model.ruler {
+            let owner = model
+            GeometryReader { @Sendable space in RulerRoom(model: owner, ruler: ruler, size: space.size) }
+        }
     }
+}
+
+/// Made off the main thread at times, so it only passes values on.
+private struct RulerRoom: View {
+    let model: EditorModel
+    let ruler: RulerEdge
+    let size: CGSize
+
+    nonisolated init(model: EditorModel, ruler: RulerEdge, size: CGSize) {
+        self.model = model
+        self.ruler = ruler
+        self.size = size
+    }
+
+    var body: some View { RulerSurface(model: model, ruler: ruler, room: size) }
 }
 
 /// One finger moves the ruler, two turn it. The pencil reaches the canvas everywhere except on
@@ -15,6 +33,7 @@ struct RulerOverlay: View {
 private struct RulerSurface: View {
     let model: EditorModel
     let ruler: RulerEdge
+    let room: CGSize
     @AppStorage(RulerUnit.storageKey) private var unit = RulerUnit.centimetre
     /// Follows the fingers exactly, without snapping.
     @State private var held: RulerEdge?
@@ -26,15 +45,13 @@ private struct RulerSurface: View {
     private var transform: PageTransform { model.camera.transform }
 
     var body: some View {
-        GeometryReader { space in
-            ZStack(alignment: .topLeading) {
-                // Not the stored thickness, which follows a pinch one step behind.
-                RulerDrawing(ruler: ruler.with(thickness: RulerEdge.bodyHeight / transform.zoom),
-                             transform: transform, unit: unit)
-                FingerDragArea(surface: CanvasHostView.self, maximumFingers: 2, takesTaps: true, contains: contains, onDrag: drag)
-                    .allowsHitTesting(false)
-                placedControls(in: visible(space.size))
-            }
+        ZStack(alignment: .topLeading) {
+            // Not the stored thickness, which follows a pinch one step behind.
+            RulerDrawing(ruler: ruler.with(thickness: RulerEdge.bodyHeight / transform.zoom),
+                         transform: transform, unit: unit)
+            FingerDragArea(surface: CanvasHostView.self, maximumFingers: 2, takesTaps: true, contains: contains, onDrag: drag)
+                .allowsHitTesting(false)
+            placedControls(in: visible(room))
         }
         .sensoryFeedback(.alignment, trigger: snappedStep) { _, new in held != nil && new != nil }
         .onChange(of: transform.zoom, initial: true) { _, zoom in
@@ -158,12 +175,20 @@ struct RulerDrawing: View {
     let unit: RulerUnit
 
     var body: some View {
-        Canvas { context, size in draw(in: context, size: size) }
+        let art = RulerArt(ruler: ruler, transform: transform, unit: unit)
+        Canvas { @Sendable context, size in art.draw(in: context, size: size) }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
+}
 
-    private func draw(in context: GraphicsContext, size: CGSize) {
+/// Apart from the view, because SwiftUI may draw off the main thread.
+private struct RulerArt: Sendable {
+    let ruler: RulerEdge
+    let transform: PageTransform
+    let unit: RulerUnit
+
+    func draw(in context: GraphicsContext, size: CGSize) {
         let zoom = transform.zoom
         let half = unit.length / 2
         let page = transform.toPage(CGRect(origin: .zero, size: size))

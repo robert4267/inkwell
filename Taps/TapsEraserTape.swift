@@ -30,6 +30,22 @@ final class TapsEraserTape: TapCase {
         expect("erasing beside the ink changes nothing") { $0.strokes == 1 && $0.canRedo }
     }
 
+    func testEraserTakesShapes() throws {
+        startInNotebook()
+        tap("Shapes")
+        draw(from: (0.3, 0.4), to: (0.6, 0.5))
+        expect("a shape is on the page") { $0.items == 1 }
+        tap("Eraser")
+        tap("Standard")
+        draw(from: (0.2, 0.45), to: (0.4, 0.45))
+        expect("a shape cannot be cut") { $0.items == 1 }
+        tap("Whole stroke")
+        draw(from: (0.2, 0.45), to: (0.4, 0.45))
+        expect("the whole shape is gone") { $0.items == 0 }
+        tap("Undo")
+        expect("undo brings it back") { $0.items == 1 }
+    }
+
     func testEraserSizesAndRotation() throws {
         startInNotebook()
         drawLine(0.25)
@@ -137,6 +153,19 @@ final class TapsEraserTape: TapCase {
         expect("one undo brings all of it back") { $0.strokes == before.strokes && $0.items == before.items }
         tap("Redo")
         expect("redo clears it again") { $0.strokes == 0 && $0.items == 0 }
+    }
+
+    /// The page has five strokes, and the last one is highlighter.
+    func testClearOnlyOneKind() throws {
+        startDemo("writing")
+        expect("the sample is there") { $0.strokes == 5 }
+        tap("Eraser")
+        openEraserOptions()
+        tap("Clear page")
+        answerClear("Only highlighter")
+        expect("the writing stays") { $0.strokes == 4 }
+        tap("Undo")
+        expect("undo brings the highlighter back") { $0.strokes == 5 }
     }
 
     // MARK: Highlighter

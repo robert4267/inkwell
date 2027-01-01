@@ -94,16 +94,40 @@ struct MediaColorRow: View {
     let current: InkColor?
     var isInk = false
     var name = "Colour"
-    let choose: (InkColor) -> Void
+    let choose: @MainActor (InkColor) -> Void
 
     var body: some View {
-        ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-            Button { choose(color) } label: { MediaColorDot(color: color, isOn: color == current, isInk: isInk) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(name) \(index + 1)")
-                .accessibilityValue(color.chromeName)
-                .accessibilityAddTraits(color == current ? .isSelected : [])
+        // Copies, because SwiftUI may run the closure on another thread.
+        let current = current, isInk = isInk, name = name, choose = choose
+        ForEach(Array(colors.enumerated()), id: \.offset) { @Sendable index, color in
+            MediaColorChoice(name: "\(name) \(index + 1)", color: color, isOn: color == current, isInk: isInk,
+                             choose: choose)
         }
+    }
+}
+
+private struct MediaColorChoice: View {
+    let name: String
+    let color: InkColor
+    let isOn: Bool
+    let isInk: Bool
+    let choose: @MainActor (InkColor) -> Void
+
+    nonisolated init(name: String, color: InkColor, isOn: Bool, isInk: Bool,
+                     choose: @escaping @MainActor (InkColor) -> Void) {
+        self.name = name
+        self.color = color
+        self.isOn = isOn
+        self.isInk = isInk
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(color) } label: { MediaColorDot(color: color, isOn: isOn, isInk: isInk) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(name)
+            .accessibilityValue(color.chromeName)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

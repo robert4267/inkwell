@@ -4,11 +4,11 @@ import Foundation
 import ImageIO
 import Synchronization
 
-/// Draws imported images and the first page of imported PDFs.
+/// Draws imported images and the pages of imported PDFs.
 enum AssetDrawing {
-    /// Fills `frame`. Returns false when the data cannot be read.
+    /// Fills `frame`. `number` is the page of a PDF, from 1. Returns false when the data cannot be read.
     @discardableResult
-    static func draw(_ asset: PageAsset, in frame: CGRect, scale: CGFloat, context: CGContext) -> Bool {
+    static func draw(_ asset: PageAsset, page number: Int = 1, in frame: CGRect, scale: CGFloat, context: CGContext) -> Bool {
         guard frame.width > 0, frame.height > 0 else { return false }
         switch asset.kind {
         case .image:
@@ -21,7 +21,7 @@ enum AssetDrawing {
             context.draw(image, in: CGRect(origin: .zero, size: frame.size))
             context.restoreGState()
         case .pdf:
-            guard let document = openPDF(asset), let page = document.page(at: 1),
+            guard let document = OpenPDFs.ofThisThread.document(for: asset), let page = document.page(at: number),
                   let size = pageSize(of: page) else { return false }
             context.saveGState()
             context.interpolationQuality = .high
@@ -36,21 +36,16 @@ enum AssetDrawing {
         return true
     }
 
-    static func naturalSize(of asset: PageAsset) -> CGSize? {
+    static func naturalSize(of asset: PageAsset, page number: Int = 1) -> CGSize? {
         switch asset.kind {
         case .image:
             guard let source = CGImageSourceCreateWithData(asset.data as CFData, nil) else { return nil }
             return imageSize(of: source)
         case .pdf:
-            guard let document = openPDF(asset), let page = document.page(at: 1) else { return nil }
+            guard let document = OpenPDFs.ofThisThread.document(for: asset), let page = document.page(at: number)
+            else { return nil }
             return withExtendedLifetime(document) { pageSize(of: page) }
         }
-    }
-
-    /// PDF documents may not be shared between threads, so every call opens its own.
-    private static func openPDF(_ asset: PageAsset) -> CGPDFDocument? {
-        guard let provider = CGDataProvider(data: asset.data as CFData) else { return nil }
-        return CGPDFDocument(provider)
     }
 
     private static func pageSize(of page: CGPDFPage) -> CGSize? {
@@ -67,6 +62,48 @@ enum AssetDrawing {
         // EXIF orientations 5 to 8 lie on their side.
         let isSideways = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
         return isSideways ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+}
+
+/// PDF documents may not be shared between threads, so every thread keeps the few it used last.
+/// Opening a long one again for every tile would be slow.
+private final class OpenPDFs {
+    private struct Entry {
+        let id: AssetID
+        let document: CGPDFDocument
+        var uses = 0
+    }
+
+    private static let key = "app.inkwell.openPDFs"
+    private static let most = 2
+    /// A document holds on to the fonts and pictures of every page it drew, so it is opened anew now and then.
+    private static let mostUses = 64
+
+    /// Oldest first.
+    private var entries: [Entry] = []
+
+    static var ofThisThread: OpenPDFs {
+        let store = Thread.current.threadDictionary
+        if let known = store[key] as? OpenPDFs { return known }
+        let new = OpenPDFs()
+        store[key] = new
+        return new
+    }
+
+    func document(for asset: PageAsset) -> CGPDFDocument? {
+        if let i = entries.firstIndex(where: { $0.id == asset.id }) {
+            var entry = entries.remove(at: i)
+            entry.uses += 1
+            if entry.uses < Self.mostUses {
+                entries.append(entry)
+                return entry.document
+            }
+        }
+        guard let provider = CGDataProvider(data: asset.data as CFData), let document = CGPDFDocument(provider)
+        else { return nil }
+        entries.append(Entry(id: asset.id, document: document))
+        if entries.count > Self.most { entries.removeFirst() }
+        return document
     }
 }
 

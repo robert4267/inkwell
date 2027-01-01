@@ -36,9 +36,9 @@ final class TapsLockSettings: TapCase {
     }
 
     /// Closes the file picker of iPadOS.
-    private func cancelPicker(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func cancelPicker(_ what: String, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
         let cancel = app.buttons["Cancel"].firstMatch
-        guard cancel.waitForExistence(timeout: 20) else {
+        guard cancel.waitForExistence(timeout: seconds) else {
             printScreen()
             return XCTFail("no file picker opened for \(what)", file: file, line: line)
         }
@@ -133,7 +133,8 @@ final class TapsLockSettings: TapCase {
         startEmpty()
         tap("Settings")
         chooseFile(0)
-        cancelPicker("restoring")
+        // The picker is a program of its own, and a new simulator needs long to start it.
+        cancelPicker("restoring", within: 60)
         chooseFile(1)
         cancelPicker("GoodNotes")
         tap("Choose folder")
@@ -228,6 +229,9 @@ final class TapsLockSettings: TapCase {
         notebook("Journal").tap()
         waitForEditor()
         expect("the locked notebook is open") { $0.tabs == ["Journal"] }
+        tap("Library")
+        tap("Continue with Journal")
+        waitForEditor()
         tap("Library")
         XCTAssertTrue(isLocked("Journal"), "opening does not remove the lock")
         menu("Journal", "Remove lock")

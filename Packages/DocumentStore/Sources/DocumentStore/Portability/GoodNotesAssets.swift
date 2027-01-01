@@ -9,12 +9,7 @@ import ImageIO
 final class GoodNotesAssets {
     private enum Source {
         case image(PageAsset)
-        case pdf(CGPDFDocument, URL)
-    }
-
-    private struct PageKey: Hashable {
-        let id: String
-        let page: Int
+        case pdf(PageAsset, pages: Int)
     }
 
     private let reader: ZipReader
@@ -23,8 +18,6 @@ final class GoodNotesAssets {
     private let folder: URL
     /// Nil inside for those that cannot be read.
     private var sources: [String: Source?] = [:]
-    /// Pages with the same paper share one asset.
-    private var pages: [PageKey: PageAsset] = [:]
     private var count = 0
 
     /// `root` is the folder within the archive, with a "/" at the end, or empty.
@@ -35,23 +28,13 @@ final class GoodNotesAssets {
         self.folder = folder
     }
 
-    /// An image, or one page of a PDF. `page` counts from 1. Nil when it is missing or unreadable.
+    /// An image or a PDF. All pages of a PDF share one asset. Nil when it is unreadable or has no such page, from 1.
     func asset(_ id: String, page: Int = 1) throws -> PageAsset? {
-        let key = PageKey(id: id, page: page)
-        if let known = pages[key] { return known }
-        let asset: PageAsset?
         switch try source(id) {
         case nil: return nil
-        case .image(let image): asset = image
-        case .pdf(let document, let url):
-            if document.numberOfPages == 1 {
-                asset = page == 1 ? PageAsset(kind: .pdf, data: try Self.map(url)) : nil
-            } else {
-                asset = try split(document, page: page)
-            }
+        case .image(let image): return image
+        case .pdf(let document, let count): return (1...count).contains(page) ? document : nil
         }
-        if let asset { pages[key] = asset }
-        return asset
     }
 
     private func source(_ id: String) throws -> Source? {
@@ -77,31 +60,11 @@ final class GoodNotesAssets {
         let url = nextFile()
         try reader.extract(entry, to: url)
         if let document = CGPDFDocument(url as CFURL) {
-            return document.isUnlocked && document.numberOfPages > 0 ? .pdf(document, url) : nil
+            guard document.isUnlocked, document.numberOfPages > 0 else { return nil }
+            return .pdf(PageAsset(kind: .pdf, data: try Self.map(url)), pages: document.numberOfPages)
         }
         let asset = PageAsset(kind: .image, data: try Self.map(url))
         return AssetDrawing.naturalSize(of: asset) == nil ? nil : .image(asset)
-    }
-
-    /// Writes one page into a PDF of its own. Text and lines stay sharp.
-    private func split(_ document: CGPDFDocument, page number: Int) throws -> PageAsset? {
-        guard let page = document.page(at: number) else { return nil }
-        let crop = page.getBoxRect(.cropBox)
-        guard crop.width > 0, crop.height > 0 else { return nil }
-        let isSideways = page.rotationAngle % 180 != 0
-        var box = CGRect(x: 0, y: 0, width: isSideways ? crop.height : crop.width,
-                         height: isSideways ? crop.width : crop.height)
-        try ZipReader.checkSpace(for: 0, at: folder)
-        let url = nextFile()
-        guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else { return nil }
-        context.beginPDFPage(nil)
-        context.concatenate(page.getDrawingTransform(.cropBox, rect: box, rotate: 0, preserveAspectRatio: true))
-        context.clip(to: crop)
-        context.drawPDFPage(page)
-        context.endPDFPage()
-        context.closePDF()
-        let asset = PageAsset(kind: .pdf, data: try Self.map(url))
-        return AssetDrawing.naturalSize(of: asset) == nil ? nil : asset
     }
 
     private func nextFile() -> URL {
@@ -112,7 +75,7 @@ final class GoodNotesAssets {
     private static func map(_ url: URL) throws -> Data { try Data(contentsOf: url, options: .alwaysMapped) }
 
     /// Whether most of the asset is dark, seen on white paper.
-    static func isDark(_ asset: PageAsset) -> Bool {
+    static func isDark(_ asset: PageAsset, page: Int = 1) -> Bool {
         let side = 32
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
@@ -120,7 +83,7 @@ final class GoodNotesAssets {
         let frame = CGRect(x: 0, y: 0, width: side, height: side)
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(frame)
-        AssetDrawing.draw(asset, in: frame, scale: 1, context: context)
+        AssetDrawing.draw(asset, page: page, in: frame, scale: 1, context: context)
         guard let data = context.data else { return false }
         let dark = UnsafeRawBufferPointer(start: data, count: side * side).count(where: { $0 < 102 })
         return dark > side * side / 2

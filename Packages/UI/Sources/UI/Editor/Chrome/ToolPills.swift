@@ -75,17 +75,18 @@ struct PenPill: View {
     @State private var openSlot: Int?
 
     var body: some View {
-        let preset = model.tools.preset
+        let model = model, preset = model.tools.preset
+        let open: @MainActor (Int) -> Void = { openSlot = $0 }
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(PenChoice.allCases, id: \.self) { PenButton(model: model, choice: $0) }
+                ForEach(PenChoice.allCases, id: \.self) { @Sendable in PenChoiceCell(model: model, choice: $0) }
             }
             .background(alignment: .leading) {
                 SelectionTile(slot: PenChoice.allCases.firstIndex(of: PenChoice(model.tools)))
             }
             PillDivider()
             HStack(spacing: 0) {
-                ForEach(preset.widths.indices, id: \.self) { WidthButton(model: model, slot: $0) }
+                ForEach(preset.widths.indices, id: \.self) { @Sendable in WidthCell(model: model, slot: $0) }
             }
             .background(alignment: .leading) {
                 SelectionTile(slot: preset.widths.firstIndex(of: preset.style.width))
@@ -93,7 +94,7 @@ struct PenPill: View {
             PillDivider()
             // By slot, so that a swatch stays the same view while its colour changes.
             HStack(spacing: 0) {
-                ForEach(preset.colors.indices, id: \.self) { PenColorButton(model: model, slot: $0, openSlot: $openSlot) }
+                ForEach(preset.colors.indices, id: \.self) { @Sendable in PenColorButton(model: model, slot: $0, open: open) }
             }
             .popover(isPresented: Binding(get: { openSlot != nil }, set: { if !$0 { openSlot = nil } })) {
                 ColorPopover(model: model, slot: openSlot)
@@ -103,6 +104,18 @@ struct PenPill: View {
         .motion(Motion.standard, value: model.tools.pen)
         .motion(Motion.standard, value: preset.colors.count)
     }
+}
+
+private struct PenChoiceCell: View {
+    let model: EditorModel
+    let choice: PenChoice
+
+    nonisolated init(model: EditorModel, choice: PenChoice) {
+        self.model = model
+        self.choice = choice
+    }
+
+    var body: some View { PenButton(model: model, choice: choice) }
 }
 
 private struct PenButton: View {
@@ -137,6 +150,18 @@ struct WidthSample: View {
             .contentShape(.rect)
             .motion(Motion.quick, value: isOn)
     }
+}
+
+private struct WidthCell: View {
+    let model: EditorModel
+    let slot: Int
+
+    nonisolated init(model: EditorModel, slot: Int) {
+        self.model = model
+        self.slot = slot
+    }
+
+    var body: some View { WidthButton(model: model, slot: slot) }
 }
 
 private struct WidthButton: View {
@@ -202,7 +227,13 @@ private struct WidthEditor: View {
 private struct PenColorButton: View {
     let model: EditorModel
     let slot: Int
-    @Binding var openSlot: Int?
+    let open: @MainActor (Int) -> Void
+
+    nonisolated init(model: EditorModel, slot: Int, open: @escaping @MainActor (Int) -> Void) {
+        self.model = model
+        self.slot = slot
+        self.open = open
+    }
 
     var body: some View {
         // The row can shrink while this view is still on its way out.
@@ -212,7 +243,7 @@ private struct PenColorButton: View {
     private func button(_ color: InkColor) -> some View {
         let isOn = model.tools.penStyle.color == color
         return Button {
-            if isOn { openSlot = slot } else { model.send(.setPenColor(color)) }
+            if isOn { open(slot) } else { model.send(.setPenColor(color)) }
         } label: { ColorSwatch(color: model.shownPenColor(color), isOn: isOn) }
             .buttonStyle(ChromeButtonStyle())
             .accessibilityLabel(color.chromeName)
@@ -243,14 +274,14 @@ struct EraserPill: View {
     @State private var showsOptions = false
 
     var body: some View {
-        let settings = model.tools.eraser
+        let model = model, settings = model.tools.eraser
         HStack(spacing: 0) {
             PillChoice(title: "Precision", isOn: settings.mode == .precision) { model.setEraser(mode: .precision) }
             PillChoice(title: "Standard", isOn: settings.mode == .standard) { model.setEraser(mode: .standard) }
             PillChoice(title: "Whole stroke", isOn: settings.mode == .stroke) { model.setEraser(mode: .stroke) }
             PillDivider()
             HStack(spacing: 0) {
-                ForEach(EraserPill.radii.indices, id: \.self) { size($0, current: settings.radius) }
+                ForEach(EraserPill.radii.indices, id: \.self) { @Sendable in EraserSize(model: model, slot: $0) }
             }
             .background(alignment: .leading) {
                 SelectionTile(slot: EraserPill.radii.firstIndex(of: settings.radius))
@@ -264,11 +295,21 @@ struct EraserPill: View {
             .popover(isPresented: $showsOptions) { EraserOptions(model: model) }
         }
     }
+}
 
-    private func size(_ slot: Int, current: CGFloat) -> some View {
+private struct EraserSize: View {
+    let model: EditorModel
+    let slot: Int
+
+    nonisolated init(model: EditorModel, slot: Int) {
+        self.model = model
+        self.slot = slot
+    }
+
+    var body: some View {
         let radius = EraserPill.radii[slot]
-        let isOn = radius == current
-        return Button { model.setEraser(radius: radius) } label: {
+        let isOn = radius == model.tools.eraser.radius
+        Button { model.setEraser(radius: radius) } label: {
             Circle()
                 .fill(isOn ? ChromeColor.accent : ChromeColor.quiet)
                 .frame(width: 8 + CGFloat(slot) * 7, height: 8 + CGFloat(slot) * 7)
@@ -300,15 +341,30 @@ private struct EraserOptions: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .alert("Clear this page?", isPresented: $isClearing) {
+        .modifier(ClearPageQuestion(model: model, isAsking: $isClearing) { dismiss() })
+    }
+}
+
+/// Asks how much of the page goes. For the eraser options and the More menu.
+struct ClearPageQuestion: ViewModifier {
+    let model: EditorModel
+    @Binding var isAsking: Bool
+    var done: () -> Void = {}
+
+    func body(content: Content) -> some View {
+        content.alert("Clear this page?", isPresented: $isAsking) {
+            Button("Clear page", role: .destructive) { clear(.everything) }
+            Button("Only writing", role: .destructive) { clear(.writing) }
+            Button("Only highlighter", role: .destructive) { clear(.highlighter) }
             Button("Cancel", role: .cancel) {}
-            Button("Clear page", role: .destructive) {
-                model.clearPage()
-                dismiss()
-            }
         } message: {
-            Text("Removes all ink and everything placed on the page. Undo brings it back.")
+            Text("\u{201C}Clear page\u{201D} removes all ink and everything placed on the page. Undo brings it back.")
         }
+    }
+
+    private func clear(_ part: EditorModel.ClearedPart) {
+        model.clearPage(part)
+        done()
     }
 }
 
@@ -377,22 +433,39 @@ private struct LassoFilter: View {
     let model: EditorModel
 
     var body: some View {
+        let model = model
         PopoverBody(width: 280) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Select").font(.headline).padding(.bottom, 4)
-                ForEach(LassoTypes.entries) { row($0) }
+                ForEach(LassoTypes.entries) { @Sendable in LassoTypeRow(model: model, entry: $0) }
                 Divider()
-                Button("Select all types") { set(.all) }
+                Button("Select all types") {
+                    model.send(.setLasso(LassoSettings(shape: model.tools.lasso.shape, filter: .all)))
+                }
                     .buttonStyle(.borderless)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .disabled(model.tools.lasso.filter == .all)
             }
         }
     }
+}
 
-    private func row(_ entry: LassoTypes.Entry) -> some View {
-        let isOn = model.tools.lasso.filter.contains(entry.filter)
-        return Button { set(model.tools.lasso.filter.symmetricDifference(entry.filter)) } label: {
+private struct LassoTypeRow: View {
+    let model: EditorModel
+    let entry: LassoTypes.Entry
+
+    nonisolated init(model: EditorModel, entry: LassoTypes.Entry) {
+        self.model = model
+        self.entry = entry
+    }
+
+    var body: some View {
+        let lasso = model.tools.lasso
+        let isOn = lasso.filter.contains(entry.filter)
+        Button {
+            model.send(.setLasso(LassoSettings(shape: lasso.shape,
+                                               filter: lasso.filter.symmetricDifference(entry.filter))))
+        } label: {
             HStack {
                 Text(entry.title)
                 Spacer()
@@ -402,10 +475,8 @@ private struct LassoFilter: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // A lasso that picks up nothing would look broken, so the last type stays on.
+        .disabled(lasso.filter == entry.filter)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    private func set(_ filter: LassoSettings.Filter) {
-        model.send(.setLasso(LassoSettings(shape: model.tools.lasso.shape, filter: filter)))
     }
 }

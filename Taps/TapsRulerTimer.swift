@@ -143,6 +143,25 @@ final class TapsRulerTimer: TapCase {
         waitFor("it opens again") { self.app.buttons["Close timer"].exists && self.time == "05:00" }
     }
 
+    func testTimerGoesOnWhileItIsClosed() throws {
+        startDemo("writing", ["-reset", "YES"])
+        choose("Timer", from: "Accessories")
+        waitFor("the timer is at five minutes") { self.time == "05:00" }
+        tap("Start")
+        tap("Close timer")
+        waitFor("the timer is gone") { !self.app.buttons["Close timer"].exists }
+        sleep(2)
+        choose("Timer", from: "Accessories")
+        waitFor("it is still running") { self.app.buttons["Pause"].exists }
+        XCTAssertLessThan(seconds(time), 5 * 60 - 1, "the time went on: \(time)")
+        tap("Pause")
+        let left = time
+        tap("Close timer")
+        waitFor("the timer is gone again") { !self.app.buttons["Close timer"].exists }
+        choose("Timer", from: "Accessories")
+        waitFor("a paused time is kept") { self.app.buttons["Start"].exists && self.time == left }
+    }
+
     /// Takes over a minute, because the shortest length is one minute.
     func testTimerRunsInBackgroundAndEnds() throws {
         startDemo("writing", ["-reset", "YES"])
@@ -225,8 +244,14 @@ final class TapsRulerTimer: TapCase {
         XCTAssertFalse(display.exists, "three taps are not also two")
         if choosePicture.exists {
             choosePicture.tap()
-            let cancel = app.buttons["Cancel"].firstMatch
-            if cancel.waitForExistence(timeout: 10) { cancel.tap() } else { XCTFail("the file picker can be left") }
+            // A cross since iPadOS 26.
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close'}")).firstMatch
+            if cancel.waitForExistence(timeout: 10) {
+                cancel.tap()
+            } else {
+                // The picker of iPadOS 27 belongs to another app and hides its cross from tests.
+                at(CGPoint(x: 31, y: 83)).tap()
+            }
             tap("Remove reference picture")
         }
         waitFor("the overlay is gone") { !choosePicture.exists }
@@ -277,6 +302,8 @@ final class TapsRulerTimer: TapCase {
         tap("More")
         XCTAssertTrue(menuItem("Performance display").waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Put tool options back"].exists, "it goes once it has nothing to do")
+        XCTAssertEqual(app.keyboards.count, 0, "no keyboard opens beside the menu")
+        shoot("more-menu")
         menuItem("Undo buttons on the right").tap()
         waitFor("undo is on the left") { undo.frame.midX < middle }
     }

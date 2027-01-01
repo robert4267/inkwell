@@ -1,3 +1,5 @@
+import CoreContracts
+import DocumentStore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -5,34 +7,67 @@ import UniformTypeIdentifiers
 /// Nothing here may fill the canvas, because touches between the pills belong to the page.
 struct FloatingChrome: View {
     let model: EditorModel
+
+    var body: some View {
+        let model = model
+        GeometryReader { @Sendable geometry in FloatingArea(model: model, size: geometry.size) }
+            // The bell needs a face that says what it is for.
+            .onChange(of: model.timer.endings) { model.showsTimer = true }
+    }
+}
+
+private struct FloatingArea: View {
+    let model: EditorModel
+    let size: CGSize
+
+    /// SwiftUI may make this view off the main thread.
+    nonisolated init(model: EditorModel, size: CGSize) {
+        self.model = model
+        self.size = size
+    }
+
+    var body: some View { FloatingParts(model: model, size: size) }
+}
+
+private struct FloatingParts: View {
+    let model: EditorModel
+    let size: CGSize
     private let settings = ChromeSettings.shared
     @State private var optionsWidth: CGFloat = 300
 
+    init(model: EditorModel, size: CGSize) {
+        self.model = model
+        self.size = size
+    }
+
     var body: some View {
-        GeometryReader { geometry in
-            let layout = FloatingLayout(size: geometry.size, showsPanel: model.showsPagePanel,
-                                        undoOnRight: settings.undoOnRight)
-            ZStack(alignment: .topLeading) {
-                pills(layout)
-                ZStack {
-                    if model.showsPagePanel {
-                        PagePanel(model: model, isDocked: layout.isPanelDocked)
-                            .frame(width: FloatingLayout.panelWidth, height: geometry.size.height)
-                            .slides(from: .leading)
-                    }
-                }
-                .allowsHitTesting(model.showsPagePanel)
-                // The canvas starts to the right of a docked panel.
-                PaletteLayer(model: model, size: geometry.size,
-                             inset: layout.isPanelDocked ? FloatingLayout.panelWidth : 0)
-                if model.showsGhostOverlay {
-                    GhostOverlay(model: model, canvas: geometry.frame(in: .global))
+        let model = model
+        let layout = FloatingLayout(size: size, showsPanel: model.showsPagePanel,
+                                    undoOnRight: settings.undoOnRight)
+        ZStack(alignment: .topLeading) {
+            pills(layout)
+            ZStack {
+                if model.showsPagePanel {
+                    PagePanel(model: model, isDocked: layout.isPanelDocked)
+                        .frame(width: FloatingLayout.panelWidth, height: size.height)
+                        .slides(from: .leading)
                 }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-            // Moves the pills along with the panel.
-            .motion(Motion.panel, value: model.showsPagePanel)
+            .allowsHitTesting(model.showsPagePanel)
+            // The canvas starts to the right of a docked panel.
+            PaletteLayer(model: model, size: size,
+                         inset: layout.isPanelDocked ? FloatingLayout.panelWidth : 0)
+            if model.showsGhostOverlay {
+                // Only this part asks for its place in the window. That changes with every step of a system
+                // animation, and all the rest would be made again each time.
+                GeometryReader { @Sendable geometry in
+                    GhostArea(model: model, canvas: geometry.frame(in: .global))
+                }
+            }
         }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // Moves the pills along with the panel.
+        .motion(Motion.panel, value: model.showsPagePanel)
     }
 
     /// The stacks around optional parts stay, so that a part on its way out takes no more touches.
@@ -71,7 +106,7 @@ private struct UndoPill: View {
                 .disabled(model.tools.isReadOnly || (!model.canUndo && model.editingItem == nil))
                 .accessibilityLabel("Undo")
             Button { model.redo() } label: { PillIcon(icon: .redo) }
-                .disabled(model.tools.isReadOnly || !model.canRedo)
+                .disabled(model.tools.isReadOnly || (!model.canRedo && model.media.typing?.canRedo != true))
                 .accessibilityLabel("Redo")
         }
         .buttonStyle(ChromeButtonStyle())
@@ -108,7 +143,7 @@ private struct OptionPill: View {
                 ToolOptions(model: model, kind: kind)
                     .padding(4)
                     .fixedSize(horizontal: true, vertical: false)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured($0, of: kind) }
+                    .onGeometryChange(for: CGFloat.self) { @Sendable in $0.size.width } action: { measured($0, of: kind) }
                     .id(kind)
                     .transition(.crossfade)
             }
@@ -133,7 +168,8 @@ private struct OptionPill: View {
         guard kind == model.tools.kind else { return }
         let isFirst = !isMeasured
         isMeasured = true
-        guard width != contentWidth else { return }
+        // Less than that is rounding, and answering it could go on for ever.
+        guard abs(width - contentWidth) > 0.5 else { return }
         if isFirst {
             contentWidth = width
         } else {
@@ -202,7 +238,7 @@ private struct PaletteLayer: View {
         .frame(width: side, height: side)
         .allowsHitTesting(isOpen)
         // Only opening. A choice animates its own closing, and writing beside the palette removes it at once.
-        .transaction(value: isOpen) { transaction in
+        .transaction(value: isOpen) { @Sendable transaction in
             if isOpen { transaction.animation = opening }
         }
         .offset(x: center.x - PaletteLayout.radius, y: center.y - PaletteLayout.radius)
@@ -223,8 +259,9 @@ private struct SqueezePalette: View {
     let model: EditorModel
 
     var body: some View {
+        let model = model
         let kinds = ChromeSettings.shared.toolbar.visible
-        let colors = model.tools.preset.colors
+        let colors = Array(model.tools.preset.colors.prefix(PaletteLayout.maxColors))
         ZStack {
             Circle()
                 .fill(.regularMaterial)
@@ -233,26 +270,15 @@ private struct SqueezePalette: View {
                 // Keeps the pencil from writing between the buttons.
                 .onTapGesture {}
                 .accessibilityHidden(true)
-            ForEach(Array(zip(kinds, PaletteLayout.toolOffsets(count: kinds.count))), id: \.0) { kind, offset in
-                Button { pick(.select(kind)) } label: {
-                    PillIcon(icon: kind.chromeIcon, isOn: model.tools.kind == kind)
-                }
-                .accessibilityLabel(kind.chromeTitle)
-                .offset(offset)
+            ForEach(Array(zip(kinds, PaletteLayout.toolOffsets(count: kinds.count))), id: \.0) { @Sendable kind, offset in
+                PaletteTool(model: model, kind: kind, offset: offset)
             }
             ForEach(Array(zip(colors, PaletteLayout.offsets(count: colors.count, radius: PaletteLayout.innerRadius))),
-                    id: \.0) { color, offset in
-                Button {
-                    model.send(.setPenColor(color))
-                    pick(.select(.pen))
-                } label: {
-                    ColorSwatch(color: model.shownPenColor(color), isOn: model.tools.penStyle.color == color)
-                }
-                .accessibilityLabel(color.chromeName)
-                .offset(offset)
+                    id: \.0) { @Sendable color, offset in
+                PaletteColor(model: model, color: color, offset: offset)
             }
             widths
-            Button(action: close) { PillIcon(icon: .close) }
+            Button { model.closePalette() } label: { PillIcon(icon: .close) }
                 .accessibilityLabel("Close")
         }
         .buttonStyle(ChromeButtonStyle())
@@ -261,30 +287,101 @@ private struct SqueezePalette: View {
 
     /// The quick thicknesses of the pen in hand.
     private var widths: some View {
-        let preset = model.tools.preset
-        let selected = preset.widths.firstIndex(of: preset.style.width)
+        let model = model, preset = model.tools.preset
         return ForEach(Array(zip(preset.widths, PaletteLayout.widthOffsets(count: preset.widths.count)).enumerated()),
-                       id: \.offset) { slot, entry in
-            let (width, offset) = entry
-            Button {
-                model.send(.setPenWidth(width))
-                pick(.select(.pen))
-            } label: {
-                WidthSample(width: width, tool: model.tools.pen, isOn: slot == selected)
-                    .background(ChromeColor.selected.opacity(slot == selected ? 1 : 0), in: .rect(cornerRadius: 10))
-            }
-            .accessibilityLabel("Thickness \(slot + 1), \(PenWidth.label(PenWidth.millimetres(width)))")
-            .accessibilityAddTraits(slot == selected ? .isSelected : [])
-            .offset(offset)
+                       id: \.offset) { @Sendable slot, entry in
+            PaletteWidth(model: model, slot: slot, width: entry.0, offset: entry.1)
         }
     }
+}
 
-    private func pick(_ action: ToolAction) {
-        model.send(action)
-        close()
+private struct PaletteTool: View {
+    let model: EditorModel
+    let kind: ToolKind
+    let offset: CGSize
+
+    nonisolated init(model: EditorModel, kind: ToolKind, offset: CGSize) {
+        self.model = model
+        self.kind = kind
+        self.offset = offset
     }
 
-    private func close() { Motion.perform(Motion.quick) { model.palette = nil } }
+    var body: some View {
+        Button {
+            model.send(.select(kind))
+            model.closePalette()
+        } label: { PillIcon(icon: kind.chromeIcon, isOn: model.tools.kind == kind) }
+            .accessibilityLabel(kind.chromeTitle)
+            .offset(offset)
+    }
+}
+
+private struct PaletteColor: View {
+    let model: EditorModel
+    let color: InkColor
+    let offset: CGSize
+
+    nonisolated init(model: EditorModel, color: InkColor, offset: CGSize) {
+        self.model = model
+        self.color = color
+        self.offset = offset
+    }
+
+    var body: some View {
+        Button {
+            model.send(.setPenColor(color))
+            model.send(.select(.pen))
+            model.closePalette()
+        } label: { ColorSwatch(color: model.shownPenColor(color), isOn: model.tools.penStyle.color == color) }
+            .accessibilityLabel(color.chromeName)
+            .offset(offset)
+    }
+}
+
+private struct PaletteWidth: View {
+    let model: EditorModel
+    let slot: Int
+    let width: Float
+    let offset: CGSize
+
+    nonisolated init(model: EditorModel, slot: Int, width: Float, offset: CGSize) {
+        self.model = model
+        self.slot = slot
+        self.width = width
+        self.offset = offset
+    }
+
+    var body: some View {
+        let preset = model.tools.preset
+        let isOn = slot == preset.widths.firstIndex(of: preset.style.width)
+        Button {
+            model.send(.setPenWidth(width))
+            model.send(.select(.pen))
+            model.closePalette()
+        } label: {
+            WidthSample(width: width, tool: model.tools.pen, isOn: isOn)
+                .background(ChromeColor.selected.opacity(isOn ? 1 : 0), in: .rect(cornerRadius: 10))
+        }
+        .accessibilityLabel("Thickness \(slot + 1), \(PenWidth.label(PenWidth.millimetres(width)))")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .offset(offset)
+    }
+}
+
+private extension EditorModel {
+    func closePalette() { Motion.perform(Motion.quick) { palette = nil } }
+}
+
+private struct GhostArea: View {
+    let model: EditorModel
+    let canvas: CGRect
+
+    nonisolated init(model: EditorModel, canvas: CGRect) {
+        self.model = model
+        self.canvas = canvas
+    }
+
+    var body: some View { GhostOverlay(model: model, canvas: canvas) }
 }
 
 /// A reference picture over the whole app, for comparing layouts. Only its button takes touches.
@@ -334,6 +431,6 @@ private struct GhostOverlay: View {
     private nonisolated static func load(_ url: URL) async -> UIImage? {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
-        return (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+        return (try? FileAccess.reading(url) { try Data(contentsOf: $0) }).flatMap { UIImage(data: $0) }
     }
 }

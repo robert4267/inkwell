@@ -23,8 +23,8 @@ public struct RootView: View {
                 EditorScreen(model: editor, version: version)
                     .environment(window)
                     // Under the library the page stays ready, but takes no touches or keys.
-                    .disabled(window.showsLibrary)
-                    .accessibilityHidden(window.showsLibrary)
+                    .disabled(window.showsLibrary || window.asksAgain)
+                    .accessibilityHidden(window.showsLibrary || window.asksAgain)
                     #if DEBUG
                     .overlay { EditorDemo.part(editor) }
                     #endif
@@ -40,11 +40,26 @@ public struct RootView: View {
         #if DEBUG
         .overlay { if let editor = window.editor, isReady, !window.showsLibrary { TapProbe(model: editor) } }
         #endif
+        .modifier(ImportStatus(imports: window.imports))
         .modifier(LibraryProblems(library: window.library))
+        .modifier(PageCoverModifier(window: window))
+        // From the Files app and share sheets, also when that starts the app.
+        .onOpenURL { if $0.isFileURL { window.imports.add([$0]) } }
+        .onChange(of: isReady) {
+            #if DEBUG
+            ImportSamples.addIfAsked(to: window.imports)
+            #endif
+            window.imports.begin()
+        }
         .task {
             guard !isReady else { return }
             defer { isReady = true }
             if !window.library.isLoaded { await window.library.load() }
+            // Made by "Open in new window".
+            if let id = window.library.waiting {
+                window.library.waiting = nil
+                return await window.open(id)
+            }
             #if DEBUG
             if await EditorDemo.start(window) { return }
             #endif
@@ -59,18 +74,20 @@ public struct RootView: View {
         .onChange(of: window.memory) { _, new in memory = (try? JSONEncoder().encode(new)) ?? Data() }
         .onChange(of: phase) { _, new in
             if new != .active { SaveOnLeave.run(window) }
+            if new == .background { window.leaveApp() }
+            if new == .active { window.returnToApp() }
         }
     }
 }
 
 private struct LibraryProblems: ViewModifier {
-    @Bindable var library: LibraryModel
+    let library: LibraryModel
 
     func body(content: Content) -> some View {
-        content.alert("Inkwell", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(library.problem ?? "")
+        content.background {
+            ProblemAlert(problem: library.problem) { library.problem = nil }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }

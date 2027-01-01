@@ -111,6 +111,18 @@ final class TapsTabs: TapCase {
         expect("the tabs keep their order") { $0.tabs == ["Alpha", "Beta"] }
     }
 
+    /// The way back answers soon after leaving.
+    func testGoingBackAtOnce() throws {
+        startInNotebook(named: "Alpha")
+        for _ in 0..<3 {
+            tap("Library")
+            let back = app.buttons["Continue with Alpha"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            back.tap()
+            waitForEditor()
+        }
+    }
+
     /// The second tap must not land on something in the library that has just appeared.
     func testTappingPlusTwice() throws {
         startInNotebook(named: "Alpha")
@@ -162,6 +174,82 @@ final class TapsTabs: TapCase {
         cover("Alpha").tap()
         waitForEditor()
         expect("Alpha was saved when it closed") { $0.tabs == ["Alpha"] && $0.strokes == 1 }
+    }
+
+    func testClosingTheOthers() throws {
+        startInNotebook(named: "Alpha")
+        tap("Alpha")
+        XCTAssertTrue(app.buttons["Close tab"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Close other tabs"].exists, "there are no others")
+        tap("Rename")
+        app.alerts.buttons["Cancel"].tap()
+        addNotebook("Beta")
+        addNotebook("Gamma")
+        tap("Beta")
+        expectActive("Beta")
+        tap("Beta")
+        tap("Close other tabs")
+        expect("only Beta is left") { $0.tabs == ["Beta"] }
+        expectActive("Beta")
+    }
+
+    // MARK: Toolbar
+
+    func testReadingAddsNoPages() throws {
+        startInNotebook(named: "Alpha")
+        tap("Read only")
+        waitUntil("no pages are added while reading") { !shown("Add page").isEnabled }
+        tap("More")
+        let duplicate = app.buttons["Duplicate page"].firstMatch
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 5))
+        XCTAssertFalse(duplicate.isEnabled)
+        tap("Go to page")
+        app.alerts.buttons["Cancel"].tap()
+        tap("Read only")
+        waitUntil("they can be added again") { shown("Add page").isEnabled }
+    }
+
+    /// From the toolbar as a PDF, and from the More menu as pictures.
+    func testSharing() throws {
+        startInNotebook(named: "Alpha")
+        draw(from: (0.2, 0.3), to: (0.7, 0.32))
+        expect("there is something to share") { $0.strokes == 1 }
+        XCTAssertFalse(app.buttons["Search"].exists, "no button without a use")
+        tap("Share")
+        tap("Share PDF")
+        expectSystemSheet("PDF")
+        leaveSharing()
+        tap("More")
+        XCTAssertTrue(app.buttons["Duplicate page"].waitForExistence(timeout: 5), "the menu opens")
+        button("Share", lowest: true)?.hit()
+        tap("Whole notebook")
+        tap("Pictures")
+        tap("Share pictures")
+        expectSystemSheet("pictures")
+        leaveSharing()
+        expect("the page is as before") { $0.strokes == 1 && $0.pages == 1 }
+    }
+
+    private func expectSystemSheet(_ what: String, line: UInt = #line) {
+        let parts = NSPredicate(format: "identifier == 'ActivityListView' OR label IN {'Save to Files', 'AirDrop'}")
+        XCTAssertTrue(app.descendants(matching: .any).matching(parts).firstMatch.waitForExistence(timeout: 30),
+                      "the system offers what to do with the \(what)", line: line)
+        shoot("share-\(what)")
+    }
+
+    /// Closes the system's sheet and then ours.
+    private func leaveSharing(line: UInt = #line) {
+        let ours = app.navigationBars["Share"].firstMatch
+        for _ in 0..<5 where ours.exists {
+            let cancel = ours.buttons["Cancel"].firstMatch
+            if cancel.exists, cancel.isHittable {
+                cancel.tap()
+            } else {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        XCTAssertTrue(ours.waitForNonExistence(timeout: 5), "sharing can be left", line: line)
     }
 
     func testRenaming() throws {

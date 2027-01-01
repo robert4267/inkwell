@@ -28,20 +28,19 @@ enum SwatchGrid {
     }
 }
 
+/// A swatch on its way to another place in the row.
+private struct SwatchDrag: Equatable, Sendable {
+    let from: Int
+    var travel: CGSize
+    var target: Int
+}
+
 /// The quick colours of the pen in hand: tap to use one, drag to reorder, red badge to remove.
 struct QuickColorGrid: View {
-    private struct Drag: Equatable {
-        let from: Int
-        var travel: CGSize
-        var target: Int
-    }
-
     let model: EditorModel
     /// The quick colour that a new colour replaces. Nil adds one.
     @Binding var slot: Int?
-    @State private var drag: Drag?
-    /// Also ends when the system takes the touch away, and then `onEnded` is not called.
-    @GestureState private var isDragging = false
+    @State private var drag: SwatchDrag?
 
     init(model: EditorModel, slot: Binding<Int?>) {
         self.model = model
@@ -50,55 +49,18 @@ struct QuickColorGrid: View {
 
     var body: some View {
         let colors = model.tools.preset.colors
+        let row = QuickColorRow(model: model, count: colors.count, drag: drag,
+                                follow: { drag = $0 }, move: { move(from: $0, to: $1) },
+                                choose: { choose($0, at: $1) }, remove: { remove($0, at: $1) })
         // The row never holds a colour twice, so a colour can stand for its swatch while the order changes.
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(SwatchGrid.cell.width), spacing: 0),
                                  count: SwatchGrid.columns), alignment: .leading, spacing: 0) {
-            ForEach(Array(colors.enumerated()), id: \.element) { index, color in
-                cell(color, at: index, count: colors.count)
+            ForEach(Array(colors.enumerated()), id: \.element) { @Sendable index, color in
+                QuickColorCell(row: row, color: color, index: index)
             }
         }
         .buttonStyle(ChromeButtonStyle())
         .motion(Motion.standard, value: colors.count)
-        .onChange(of: isDragging) { _, isDragging in
-            if !isDragging, drag != nil { Motion.perform(Motion.quick) { drag = nil } }
-        }
-    }
-
-    private func cell(_ color: InkColor, at index: Int, count: Int) -> some View {
-        let isHeld = drag?.from == index
-        return swatch(color, at: index, canRemove: count > 1)
-            .scaleEffect(isHeld ? 1.15 : 1)
-            .motion(Motion.quick, value: isHeld)
-            // The others make room while one is dragged. That one follows the finger.
-            .offset(makingRoom(at: index))
-            .motion(Motion.quick, value: drag?.target)
-            .offset(isHeld ? drag?.travel ?? .zero : .zero)
-            .zIndex(isHeld ? 1 : 0)
-            .highPriorityGesture(reorder(index, count: count))
-            .accessibilityActions {
-                if index > 0 { Button("Move left") { move(from: index, to: index - 1) } }
-                if index < count - 1 { Button("Move right") { move(from: index, to: index + 1) } }
-            }
-    }
-
-    private func makingRoom(at index: Int) -> CGSize {
-        guard let drag, drag.from != index else { return .zero }
-        let now = SwatchGrid.position(of: index)
-        let next = SwatchGrid.position(of: SwatchGrid.index(of: index, moving: drag.from, to: drag.target))
-        return CGSize(width: next.x - now.x, height: next.y - now.y)
-    }
-
-    private func reorder(_ index: Int, count: Int) -> some Gesture {
-        // Global, because the swatch moves along with the finger.
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
-            .updating($isDragging) { _, isDragging, _ in isDragging = true }
-            .onChanged { value in
-                let target = SwatchGrid.target(from: index, travel: value.translation, count: count)
-                drag = Drag(from: index, travel: value.translation, target: target)
-            }
-            .onEnded { value in
-                move(from: index, to: SwatchGrid.target(from: index, travel: value.translation, count: count))
-            }
     }
 
     /// The new order and the end of the drag animate together, so every swatch goes straight to its place.
@@ -109,38 +71,6 @@ struct QuickColorGrid: View {
             model.send(.movePenColor(from: from, to: target))
             if let old = slot { slot = SwatchGrid.index(of: old, moving: from, to: target) }
         }
-    }
-
-    private func swatch(_ color: InkColor, at index: Int, canRemove: Bool) -> some View {
-        let isOn = model.tools.penStyle.color == color
-        // Not a button: in the tests, taps on one did nothing next to the drag.
-        return ColorSwatch(color: model.shownPenColor(color), isOn: isOn)
-            .onTapGesture { choose(color, at: index) }
-            .accessibilityElement()
-            .accessibilityLabel(color.chromeName)
-            .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { choose(color, at: index) }
-            .overlay(alignment: .topTrailing) {
-                if canRemove {
-                    // Small on purpose: the rest of the swatch selects. The context menu is the large target.
-                    Button { remove(color, at: index) } label: {
-                        ChromeIcon.remove.image
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, .red)
-                            .font(.system(size: 15))
-                            .frame(width: 20, height: 20, alignment: .topTrailing)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel("Remove \(color.chromeName)")
-                }
-            }
-            .contextMenu {
-                if canRemove {
-                    Button(role: .destructive) { remove(color, at: index) } label: {
-                        Label("Remove colour", chrome: .trash)
-                    }
-                }
-            }
     }
 
     /// From then on a new colour replaces this one, because it is the one that is marked.
@@ -158,5 +88,125 @@ struct QuickColorGrid: View {
         } else if index == old {
             slot = model.tools.preset.colors.firstIndex(of: model.tools.penStyle.color) ?? 0
         }
+    }
+}
+
+/// What the swatches need from their row.
+private struct QuickColorRow: Sendable {
+    let model: EditorModel
+    let count: Int
+    let drag: SwatchDrag?
+    let follow: @MainActor (SwatchDrag?) -> Void
+    let move: @MainActor (Int, Int) -> Void
+    let choose: @MainActor (InkColor, Int) -> Void
+    let remove: @MainActor (InkColor, Int) -> Void
+}
+
+private struct QuickColorCell: View {
+    let row: QuickColorRow
+    let color: InkColor
+    let index: Int
+
+    /// SwiftUI may make this view off the main thread.
+    nonisolated init(row: QuickColorRow, color: InkColor, index: Int) {
+        self.row = row
+        self.color = color
+        self.index = index
+    }
+
+    var body: some View {
+        let isHeld = row.drag?.from == index
+        QuickSwatch(row: row, color: color, index: index)
+            .scaleEffect(isHeld ? 1.15 : 1)
+            .motion(Motion.quick, value: isHeld)
+            // The others make room while one is dragged. That one follows the finger.
+            .offset(makingRoom)
+            .motion(Motion.quick, value: row.drag?.target)
+            .offset(isHeld ? row.drag?.travel ?? .zero : .zero)
+            .zIndex(isHeld ? 1 : 0)
+            .modifier(SwatchReordering(row: row, index: index))
+            .accessibilityActions {
+                if index > 0 { Button("Move left") { row.move(index, index - 1) } }
+                if index < row.count - 1 { Button("Move right") { row.move(index, index + 1) } }
+            }
+    }
+
+    private var makingRoom: CGSize {
+        guard let drag = row.drag, drag.from != index else { return .zero }
+        let now = SwatchGrid.position(of: index)
+        let next = SwatchGrid.position(of: SwatchGrid.index(of: index, moving: drag.from, to: drag.target))
+        return CGSize(width: next.x - now.x, height: next.y - now.y)
+    }
+}
+
+private struct SwatchReordering: ViewModifier {
+    let row: QuickColorRow
+    let index: Int
+    /// Also ends when the system takes the touch away, and then `onEnded` is not called.
+    @GestureState private var isDragging = false
+
+    init(row: QuickColorRow, index: Int) {
+        self.row = row
+        self.index = index
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .highPriorityGesture(reorder)
+            .onChange(of: isDragging) { _, isDragging in
+                if !isDragging, row.drag?.from == index { Motion.perform(Motion.quick) { row.follow(nil) } }
+            }
+    }
+
+    private var reorder: some Gesture {
+        // Global, because the swatch moves along with the finger.
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .updating($isDragging) { _, isDragging, _ in isDragging = true }
+            .onChanged { value in
+                let target = SwatchGrid.target(from: index, travel: value.translation, count: row.count)
+                row.follow(SwatchDrag(from: index, travel: value.translation, target: target))
+            }
+            .onEnded { value in
+                row.move(index, SwatchGrid.target(from: index, travel: value.translation, count: row.count))
+            }
+    }
+}
+
+private struct QuickSwatch: View {
+    let row: QuickColorRow
+    let color: InkColor
+    let index: Int
+
+    var body: some View {
+        let isOn = row.model.tools.penStyle.color == color
+        let canRemove = row.count > 1
+        // Not a button: in the tests, taps on one did nothing next to the drag.
+        ColorSwatch(color: row.model.shownPenColor(color), isOn: isOn)
+            .onTapGesture { row.choose(color, index) }
+            .accessibilityElement()
+            .accessibilityLabel(color.chromeName)
+            .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { row.choose(color, index) }
+            .overlay(alignment: .topTrailing) {
+                if canRemove {
+                    // Small on purpose: the rest of the swatch selects. The context menu is the large target.
+                    Button { row.remove(color, index) } label: {
+                        ChromeIcon.remove.image
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .red)
+                            .font(.system(size: 15))
+                            .frame(width: 20, height: 20, alignment: .topTrailing)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel("Remove \(color.chromeName)")
+                }
+            }
+            .contextMenu {
+                if canRemove {
+                    Button(role: .destructive) { row.remove(color, index) } label: {
+                        Label("Remove colour", chrome: .trash)
+                    }
+                }
+            }
     }
 }

@@ -52,14 +52,66 @@ struct FolderSheet: View {
             Text("Icon").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 56), spacing: 4)], alignment: .leading,
                       spacing: 4) {
-                ForEach(FolderLook.Icon.allCases, id: \.self) { iconButton($0) }
+                let chosen = look.icon
+                let choose: @MainActor (FolderLook.Icon) -> Void = { look.icon = $0 }
+                ForEach(FolderLook.Icon.allCases, id: \.self) { @Sendable icon in
+                    FolderIconButton(icon: icon, isOn: icon == chosen, choose: choose)
+                }
             }
         }
     }
 
-    private func iconButton(_ icon: FolderLook.Icon) -> some View {
-        let isOn = look.icon == icon
-        return Button { look.icon = icon } label: {
+    private var sets: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Or add a ready-made set").font(.headline)
+            Text("One tap adds six folders. You can rename or delete each of them later.")
+                .font(.footnote)
+                .foregroundStyle(ChromeColor.quiet)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 170), spacing: 14)], alignment: .leading,
+                      spacing: 14) {
+                let choose: @MainActor (FolderSet) -> Void = { add($0) }
+                ForEach(FolderSet.all) { @Sendable set in FolderSetButton(set: set, add: choose) }
+            }
+        }
+    }
+
+    private func add(_ set: FolderSet) {
+        guard !isDone else { return }
+        isDone = true
+        state.add(set)
+        dismiss()
+    }
+
+    private func save() {
+        guard !isDone else { return }
+        isDone = true
+        guard let folder else {
+            state.createFolder(name: name, look: look)
+            dismiss()
+            return
+        }
+        let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.library.change(folder.id) {
+            $0.look = look
+            if !text.isEmpty { $0.name = text }
+        }
+        dismiss()
+    }
+}
+
+private struct FolderIconButton: View {
+    let icon: FolderLook.Icon
+    let isOn: Bool
+    let choose: @MainActor (FolderLook.Icon) -> Void
+
+    nonisolated init(icon: FolderLook.Icon, isOn: Bool, choose: @escaping @MainActor (FolderLook.Icon) -> Void) {
+        self.icon = icon
+        self.isOn = isOn
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(icon) } label: {
             ZStack {
                 if icon == .none {
                     Text("None").font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
@@ -77,27 +129,19 @@ struct FolderSheet: View {
         .accessibilityLabel(icon == .none ? "No icon" : icon.name)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
+}
 
-    private var sets: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Or add a ready-made set").font(.headline)
-            Text("One tap adds six folders. You can rename or delete each of them later.")
-                .font(.footnote)
-                .foregroundStyle(ChromeColor.quiet)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 170), spacing: 14)], alignment: .leading,
-                      spacing: 14) {
-                ForEach(FolderSet.all) { set in setButton(set) }
-            }
-        }
+private struct FolderSetButton: View {
+    let set: FolderSet
+    let add: @MainActor (FolderSet) -> Void
+
+    nonisolated init(set: FolderSet, add: @escaping @MainActor (FolderSet) -> Void) {
+        self.set = set
+        self.add = add
     }
 
-    private func setButton(_ set: FolderSet) -> some View {
-        Button {
-            guard !isDone else { return }
-            isDone = true
-            state.add(set)
-            dismiss()
-        } label: {
+    var body: some View {
+        Button { add(set) } label: {
             VStack(spacing: 6) {
                 if let first = set.folders.first { FolderPicture(look: first.look).frame(width: 84) }
                 Text(set.name).font(.subheadline.weight(.semibold)).foregroundStyle(ChromeColor.accent)
@@ -111,22 +155,6 @@ struct FolderSheet: View {
             .contentShape(.rect)
         }
         .buttonStyle(ChromeButtonStyle())
-    }
-
-    private func save() {
-        guard !isDone else { return }
-        isDone = true
-        guard let folder else {
-            state.createFolder(name: name, look: look)
-            dismiss()
-            return
-        }
-        let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        state.library.change(folder.id) {
-            $0.look = look
-            if !text.isEmpty { $0.name = text }
-        }
-        dismiss()
     }
 }
 
@@ -163,7 +191,11 @@ struct MoveSheet: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     let places = Self.places(for: picks, in: state.library)
-                    ForEach(places) { row($0) }
+                    let here = Set(places.filter(isHere).map(\.id))
+                    let choose: @MainActor (Place) -> Void = { move(to: $0) }
+                    ForEach(places) { @Sendable place in
+                        MovePlaceRow(place: place, isHere: here.contains(place.id), move: choose)
+                    }
                     if places.allSatisfy(isHere) {
                         Text("There is no other place yet. Make a folder first.")
                             .font(.callout)
@@ -189,11 +221,25 @@ struct MoveSheet: View {
             && picks.notebooks.allSatisfy { state.library.notebook($0)?.folder == place.id }
     }
 
-    private func row(_ place: Place) -> some View {
-        Button {
-            state.move(picks, to: place.id)
-            dismiss()
-        } label: {
+    private func move(to place: Place) {
+        state.move(picks, to: place.id)
+        dismiss()
+    }
+}
+
+private struct MovePlaceRow: View {
+    let place: MoveSheet.Place
+    let isHere: Bool
+    let move: @MainActor (MoveSheet.Place) -> Void
+
+    nonisolated init(place: MoveSheet.Place, isHere: Bool, move: @escaping @MainActor (MoveSheet.Place) -> Void) {
+        self.place = place
+        self.isHere = isHere
+        self.move = move
+    }
+
+    var body: some View {
+        Button { move(place) } label: {
             HStack(spacing: 12) {
                 if let folder = place.folder {
                     FolderPicture(look: folder.look).frame(width: 38)
@@ -211,7 +257,7 @@ struct MoveSheet: View {
             .contentShape(.rect)
         }
         .buttonStyle(ChromeButtonStyle())
-        .disabled(isHere(place))
+        .disabled(isHere)
     }
 }
 
@@ -223,7 +269,7 @@ struct NotesSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(Array(notes.enumerated()), id: \.offset) { Text($0.element) }
+            List(Array(notes.enumerated()), id: \.offset) { @Sendable note in Text(note.element) }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

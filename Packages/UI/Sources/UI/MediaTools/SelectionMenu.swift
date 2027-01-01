@@ -6,23 +6,47 @@ import SwiftUI
 /// where it is and comes back where the selection lands, and never slides across the page.
 struct SelectionMenuLayer: View {
     let model: EditorModel
+
+    var body: some View {
+        let model = self.model
+        // SwiftUI may call this closure off the main thread, so it only makes a view.
+        GeometryReader { @Sendable space in SelectionMenuSpace(model: model, canvas: space.size) }
+            .onChange(of: model.selection?.items) { model.media.hidesMenu = false }
+            .onChange(of: model.selection?.strokes) { model.media.hidesMenu = false }
+    }
+}
+
+private struct SelectionMenuSpace: View {
+    let model: EditorModel
+    let canvas: CGSize
+
+    nonisolated init(model: EditorModel, canvas: CGSize) {
+        self.model = model
+        self.canvas = canvas
+    }
+
+    var body: some View { PlacedSelectionMenu(model: model, canvas: canvas) }
+}
+
+private struct PlacedSelectionMenu: View {
+    let model: EditorModel
+    let canvas: CGSize
     @State private var size = CGSize(width: 320, height: 52)
 
     var body: some View {
-        GeometryReader { space in
+        ZStack {
             if let selection = model.selection, isVisible,
                let quad = SelectionFrame(selection, in: model.page)?
                    .quad(moved: .identity, camera: model.camera.transform) {
                 SelectionMenu(model: model)
                     .fixedSize()
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                    .position(MenuPlacement.center(for: size, near: quad.bounds, in: space.size))
+                    .onGeometryChange(for: CGSize.self) { @Sendable in $0.size } action: { size = $0 }
+                    .position(MenuPlacement.center(for: size, near: quad.bounds, in: canvas))
                     .id(MenuKey(selection))
                     .transition(.quietFade)
             }
         }
-        .onChange(of: model.selection?.items) { model.media.hidesMenu = false }
-        .onChange(of: model.selection?.strokes) { model.media.hidesMenu = false }
+        .frame(width: canvas.width, height: canvas.height)
     }
 
     private var isVisible: Bool {
@@ -70,6 +94,20 @@ enum MenuPlacement {
         }
         return CGPoint(x: x, y: y)
     }
+}
+
+private struct CollectionButton: View {
+    let name: String
+    let id: UUID
+    let add: @MainActor (UUID) -> Void
+
+    nonisolated init(name: String, id: UUID, add: @escaping @MainActor (UUID) -> Void) {
+        self.name = name
+        self.id = id
+        self.add = add
+    }
+
+    var body: some View { Button(name) { add(id) } }
 }
 
 struct SelectionMenu: View {
@@ -120,7 +158,7 @@ struct SelectionMenu: View {
         Menu {
             Picker("Line style", selection: Binding(
                 get: { shape.kind }, set: { model.setConnectorKind($0, of: item) })) {
-                    ForEach([ShapeItem.Kind.line, .arrow, .curvedArrow], id: \.self) { kind in
+                    ForEach([ShapeItem.Kind.line, .arrow, .curvedArrow], id: \.self) { @Sendable kind in
                         Label(kind.name, systemImage: kind.symbol).tag(kind)
                     }
                 }
@@ -133,13 +171,24 @@ struct SelectionMenu: View {
     private var more: some View {
         Menu {
             Button("Bring to front", systemImage: "square.3.layers.3d.top.filled") { model.reorderSelection(toFront: true) }
+                .disabled(!model.canReorderSelection(toFront: true))
             Button("Send to back", systemImage: "square.3.layers.3d.bottom.filled") { model.reorderSelection(toFront: false) }
+                .disabled(!model.canReorderSelection(toFront: false))
+            if let link = model.singleItem?.textBox?.link {
+                Button("Open link", systemImage: "arrow.up.forward.square") { model.follow(link) }
+            }
             if model.singleItem?.holdsText == true {
                 Button("Link", systemImage: "link") { linksItem = true }
             }
+            if case .image? = model.singleItem?.content {
+                Button("Share image", systemImage: "square.and.arrow.up") { model.shareImage() }
+            } else {
+                Button("Take screenshot", systemImage: "camera.viewfinder") { model.takeScreenshot() }
+            }
             Menu("Add to elements", systemImage: "star") {
-                ForEach(model.media.stickers.collections) { collection in
-                    Button(collection.name) { addToElements(collection.id) }
+                let add: @MainActor (UUID) -> Void = { addToElements($0) }
+                ForEach(model.media.stickers.collections) { @Sendable collection in
+                    CollectionButton(name: collection.name, id: collection.id, add: add)
                 }
                 Button("New collection", systemImage: "plus") {
                     addToElements(model.media.stickers.addCollection(named: "My stickers"))

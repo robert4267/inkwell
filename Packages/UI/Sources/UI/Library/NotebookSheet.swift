@@ -81,7 +81,9 @@ struct NotebookSheet: View {
                 Spacer()
                 Menu {
                     Picker("Size", selection: $paper.format) {
-                        ForEach(PageSize.presets) { Text($0.name).tag(TemplateChoice.Format.preset($0.name)) }
+                        ForEach(PageSize.presets) { @Sendable size in
+                            Text(size.name).tag(TemplateChoice.Format.preset(size.name))
+                        }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -227,36 +229,58 @@ struct StripTile<Picture: View>: View {
 }
 
 /// Colour dots of 44 pt that wrap to the width there is.
-struct DotGrid<Value: Hashable>: View {
+struct DotGrid<Value: Hashable & Sendable>: View {
     let values: [Value]
     let chosen: Value
     let color: (Value) -> UInt32
     let name: (Value) -> String
-    let choose: (Value) -> Void
+    let choose: @MainActor (Value) -> Void
 
     var body: some View {
+        let dots = values.map { ColorDot(value: $0, color: color($0), name: name($0), isOn: $0 == chosen) }
+        let choose = choose
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44, maximum: 52), spacing: 2)], alignment: .leading, spacing: 2) {
-            ForEach(values, id: \.self) { value in
-                Button { choose(value) } label: {
-                    Circle()
-                        .fill(Color(cgColor: .library(color(value))))
-                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 1) }
-                        .frame(width: 30, height: 30)
-                        .padding(4)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(ChromeColor.accent, lineWidth: 2.5)
-                                .opacity(value == chosen ? 1 : 0)
-                                .motion(Motion.quick, value: value == chosen)
-                        }
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(ChromeButtonStyle())
-                .accessibilityLabel(name(value))
-                .accessibilityAddTraits(value == chosen ? .isSelected : [])
-            }
+            ForEach(dots) { @Sendable dot in ColorDotButton(dot: dot, choose: choose) }
         }
+    }
+}
+
+private struct ColorDot<Value: Hashable & Sendable>: Identifiable, Sendable {
+    let value: Value
+    let color: UInt32
+    let name: String
+    let isOn: Bool
+    var id: Value { value }
+}
+
+private struct ColorDotButton<Value: Hashable & Sendable>: View {
+    let dot: ColorDot<Value>
+    let choose: @MainActor (Value) -> Void
+
+    nonisolated init(dot: ColorDot<Value>, choose: @escaping @MainActor (Value) -> Void) {
+        self.dot = dot
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(dot.value) } label: {
+            Circle()
+                .fill(Color(cgColor: .library(dot.color)))
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 1) }
+                .frame(width: 30, height: 30)
+                .padding(4)
+                .overlay {
+                    Circle()
+                        .strokeBorder(ChromeColor.accent, lineWidth: 2.5)
+                        .opacity(dot.isOn ? 1 : 0)
+                        .motion(Motion.quick, value: dot.isOn)
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(ChromeButtonStyle())
+        .accessibilityLabel(dot.name)
+        .accessibilityAddTraits(dot.isOn ? .isSelected : [])
     }
 }
 
@@ -268,19 +292,51 @@ private struct CoverChoices: View {
             Text("Colour and pattern").font(.headline)
             DotGrid(values: CoverDesign.Tint.allCases, chosen: cover.tint, color: { $0.shades.base },
                     name: { $0.name }, choose: { cover.tint = $0 })
-            ScrollViewReader { scroll in
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 6) {
-                        ForEach(CoverDesign.Style.allCases, id: \.self) { style in
-                            StripTile(name: style.name, isOn: cover.style == style, choose: { cover.style = style }) {
-                                CoverPicture(design: CoverDesign(style: style, tint: cover.tint))
-                            }
-                        }
-                    }
-                }
-                .frame(height: 166)
-                .onAppear { scroll.scrollTo(cover.style, anchor: .center) }
+            let chosen = cover
+            let choose: @MainActor (CoverDesign.Style) -> Void = { cover.style = $0 }
+            ScrollViewReader { @Sendable scroll in
+                ScrollView(.horizontal) { CoverStrip(chosen: chosen, choose: choose) }
+                    .frame(height: 166)
+                    .onAppear { scroll.scrollTo(chosen.style, anchor: .center) }
             }
+        }
+    }
+}
+
+private struct CoverStrip: View {
+    let chosen: CoverDesign
+    let choose: @MainActor (CoverDesign.Style) -> Void
+
+    nonisolated init(chosen: CoverDesign, choose: @escaping @MainActor (CoverDesign.Style) -> Void) {
+        self.chosen = chosen
+        self.choose = choose
+    }
+
+    var body: some View {
+        let chosen = chosen, choose = choose
+        LazyHStack(alignment: .top, spacing: 6) {
+            ForEach(CoverDesign.Style.allCases, id: \.self) { @Sendable style in
+                CoverTile(style: style, chosen: chosen, choose: choose)
+            }
+        }
+    }
+}
+
+private struct CoverTile: View {
+    let style: CoverDesign.Style
+    let chosen: CoverDesign
+    let choose: @MainActor (CoverDesign.Style) -> Void
+
+    nonisolated init(style: CoverDesign.Style, chosen: CoverDesign,
+                     choose: @escaping @MainActor (CoverDesign.Style) -> Void) {
+        self.style = style
+        self.chosen = chosen
+        self.choose = choose
+    }
+
+    var body: some View {
+        StripTile(name: style.name, isOn: chosen.style == style, choose: { choose(style) }) {
+            CoverPicture(design: CoverDesign(style: style, tint: chosen.tint))
         }
     }
 }
@@ -293,38 +349,88 @@ private struct PaperChoices: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Paper").font(.headline)
                 HStack(spacing: 4) {
-                    ForEach(PaperColor.allCases, id: \.self) { color in
-                        Button { choice.color = color } label: {
-                            ColorSwatch(color: color.color, isOn: choice.color == color)
-                        }
-                        .buttonStyle(ChromeButtonStyle())
-                        .accessibilityLabel(name(color))
-                        .accessibilityAddTraits(choice.color == color ? .isSelected : [])
+                    let chosen = choice.color
+                    let choose: @MainActor (PaperColor) -> Void = { choice.color = $0 }
+                    ForEach(PaperColor.allCases, id: \.self) { @Sendable color in
+                        PaperColorButton(color: color, isOn: color == chosen, choose: choose)
                     }
                 }
             }
-            ForEach(TemplateGallery.Group.allCases) { group in strip(group) }
+            let shown = choice
+            let choose: @MainActor (PaperTemplate.Kind) -> Void = { choice.kind = $0 }
+            ForEach(TemplateGallery.Group.allCases) { @Sendable group in
+                PaperStrip(group: group, choice: shown, choose: choose)
+            }
         }
     }
+}
 
-    private func strip(_ group: TemplateGallery.Group) -> some View {
+private struct PaperStrip: View {
+    let group: TemplateGallery.Group
+    let choice: TemplateChoice
+    let choose: @MainActor (PaperTemplate.Kind) -> Void
+
+    nonisolated init(group: TemplateGallery.Group, choice: TemplateChoice,
+                     choose: @escaping @MainActor (PaperTemplate.Kind) -> Void) {
+        self.group = group
+        self.choice = choice
+        self.choose = choose
+    }
+
+    var body: some View {
+        let shown = choice, choose = choose
         VStack(alignment: .leading, spacing: 6) {
             Text(group.rawValue).font(.subheadline.weight(.semibold))
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 6) {
-                    ForEach(TemplateGallery.entries(in: group)) { entry in
-                        StripTile(name: entry.name, isOn: choice.kind == entry.kind,
-                                  choose: { choice.kind = entry.kind }) {
-                            PaperPreview(paper: choice.paper(entry.kind), size: choice.size)
-                        }
+                    ForEach(TemplateGallery.entries(in: group)) { @Sendable entry in
+                        PaperTile(entry: entry, choice: shown, choose: choose)
                     }
                 }
             }
             .frame(height: choice.isLandscape ? 116 : 170)
         }
     }
+}
 
-    private func name(_ color: PaperColor) -> String {
+private struct PaperTile: View {
+    let entry: TemplateGallery.Entry
+    let choice: TemplateChoice
+    let choose: @MainActor (PaperTemplate.Kind) -> Void
+
+    nonisolated init(entry: TemplateGallery.Entry, choice: TemplateChoice,
+                     choose: @escaping @MainActor (PaperTemplate.Kind) -> Void) {
+        self.entry = entry
+        self.choice = choice
+        self.choose = choose
+    }
+
+    var body: some View {
+        StripTile(name: entry.name, isOn: choice.kind == entry.kind, choose: { choose(entry.kind) }) {
+            PaperPreview(paper: choice.paper(entry.kind), size: choice.size)
+        }
+    }
+}
+
+private struct PaperColorButton: View {
+    let color: PaperColor
+    let isOn: Bool
+    let choose: @MainActor (PaperColor) -> Void
+
+    nonisolated init(color: PaperColor, isOn: Bool, choose: @escaping @MainActor (PaperColor) -> Void) {
+        self.color = color
+        self.isOn = isOn
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button { choose(color) } label: { ColorSwatch(color: color.color, isOn: isOn) }
+            .buttonStyle(ChromeButtonStyle())
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private var name: String {
         switch color {
         case .white: "White paper"
         case .cream: "Cream paper"

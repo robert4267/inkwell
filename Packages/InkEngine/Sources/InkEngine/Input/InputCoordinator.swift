@@ -16,6 +16,14 @@ public final class InputCoordinator: NSObject {
     }
     /// Without one, draw and hold is off.
     public var recognizer: (any ShapeRecognizing)?
+    /// Asked when a drawing touch rests where it landed: the place on the page and when it landed there.
+    /// True takes the touch, and what it drew goes.
+    public var takesRest: ((CGPoint, TimeInterval) -> Bool)?
+
+    /// The input of another view of the same page. While the pencil works on one, a hand on the other does nothing.
+    public weak var companion: InputCoordinator? {
+        didSet { if companion !== oldValue { pencilElsewhere(isDown: false) } }
+    }
 
     weak var viewport: ViewportController?
     /// The view that takes the touches.
@@ -46,6 +54,16 @@ public final class InputCoordinator: NSObject {
     private var doubleTap: UITapGestureRecognizer?
 
     private var activeTouch: UITouch?
+    /// A pencil still on the screen whose work is done.
+    private var spentPencil: UITouch?
+    private var isPencilOnOverlay = false
+    /// The pencil is down on the companion's view.
+    private var isPencilElsewhere = false
+    /// A resting hand among the fingers on the screen.
+    private weak var palm: UITouch?
+    /// What a finger touched while the page was still gliding, in page space.
+    private var glidingTap: CGPoint?
+    private var restWatch: Task<Void, Never>?
     /// The tool the active touch started with.
     private var activeTool: ActiveTool = .readOnly
     /// Nil unless the active touch draws.
@@ -142,11 +160,14 @@ public final class InputCoordinator: NSObject {
     fileprivate func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let pencil = touches.first(where: { $0.type == .pencil }) {
             guard !isPencilDown else { return }
+            spentPencil = nil
             cancelStroke()
-            viewport?.pencilDidLand()
+            // While reading, the pencil scrolls like a finger.
+            if tool != .readOnly { pencilLanded() }
             begin(pencil, with: event)
             return
         }
+        notePalm(in: touches)
         guard !isRejectingFingers, touches.contains(where: { $0.type == .direct }) else { return }
         if activeTouch != nil {
             cancelStroke()
@@ -156,11 +177,14 @@ public final class InputCoordinator: NSObject {
     }
 
     fileprivate func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        notePalm(in: touches)
         guard let touch = activeTouch, touches.contains(touch) else { return }
         advance(touch, with: event, phase: .moved)
     }
 
     fileprivate func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        dropSpentPencil(in: touches)
+        dropPalm(in: touches)
         guard let touch = activeTouch, touches.contains(touch) else { return }
         advance(touch, with: event, phase: .ended)
         let finished = ink
@@ -170,6 +194,8 @@ public final class InputCoordinator: NSObject {
     }
 
     fileprivate func touchesCancelled(_ touches: Set<UITouch>) {
+        dropSpentPencil(in: touches)
+        dropPalm(in: touches)
         guard let touch = activeTouch, touches.contains(touch) else { return }
         cancelStroke()
     }
@@ -195,8 +221,61 @@ public final class InputCoordinator: NSObject {
 
     private var isPencilDown: Bool { activeTouch?.type == .pencil }
 
-    private var isRejectingFingers: Bool {
-        isPencilDown || ProcessInfo.processInfo.systemUptime - lastPencilLift < Self.palmCooldown
+    /// While the pencil works, and just after, a finger is a resting hand.
+    public var isRejectingFingers: Bool {
+        isPencilDown || spentPencil != nil || isPencilOnOverlay || isPencilElsewhere
+            || ProcessInfo.processInfo.systemUptime - lastPencilLift < Self.palmCooldown
+    }
+
+    /// For views over the canvas that take the pencil themselves, so that the hand beside it does nothing.
+    public func overlayPencil(isDown: Bool) {
+        guard isDown != isPencilOnOverlay else { return }
+        isPencilOnOverlay = isDown
+        if isDown {
+            cancelStroke()
+            viewport?.pencilDidLand()
+        } else {
+            pencilLifted()
+        }
+    }
+
+    private func pencilElsewhere(isDown: Bool) {
+        guard isDown != isPencilElsewhere else { return }
+        isPencilElsewhere = isDown
+        if isDown {
+            cancelStroke()
+            viewport?.pencilDidLandElsewhere()
+        } else {
+            pencilLifted()
+        }
+    }
+
+    private func pencilLanded() {
+        viewport?.pencilDidLand()
+        companion?.pencilElsewhere(isDown: true)
+    }
+
+    /// A hand often lands on a small spot and only then spreads out.
+    private func notePalm(in touches: Set<UITouch>) {
+        if let found = touches.first(where: { $0.type == .direct && PalmRules.isPalm(radius: $0.majorRadius) }) {
+            palm = found
+        }
+    }
+
+    private func dropPalm(in touches: Set<UITouch>) {
+        if let palm, touches.contains(palm) { self.palm = nil }
+    }
+
+    private func pencilLifted() {
+        lastPencilLift = ProcessInfo.processInfo.systemUptime
+        viewport?.pencilDidLift(cooldown: Self.palmCooldown)
+    }
+
+    private func dropSpentPencil(in touches: Set<UITouch>) {
+        guard let spentPencil, touches.contains(spentPencil) else { return }
+        self.spentPencil = nil
+        pencilLifted()
+        companion?.pencilElsewhere(isDown: false)
     }
 
     private func fingerCount(in event: UIEvent?) -> Int {
@@ -216,6 +295,47 @@ public final class InputCoordinator: NSObject {
         }
         endHover()
         advance(touch, with: event, phase: .began)
+        watchForRest()
+    }
+
+    // MARK: Resting
+
+    /// Like `watchForHold`, but for a touch that has not moved since it landed.
+    private func watchForRest() {
+        let wait: Duration
+        switch activeTool {
+        case .ink:
+            guard takesRest != nil else { return }
+            wait = .milliseconds(350)
+        case .lasso, .pointer: wait = .milliseconds(500)
+        case .eraser, .laser, .readOnly: return
+        }
+        restWatch = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.rested()
+        }
+    }
+
+    private func rested() {
+        guard let touch = activeTouch, !tap.hasMoved else { return }
+        let place = transform.toPage(tap.start)
+        if ink != nil {
+            guard takesRest?(place, tap.startTime) == true else { return }
+            feedback?.pathCompleted(at: tap.start)
+            spend(touch)
+        } else if unsentTrace != nil {
+            spend(touch)
+            delegate?.inkInput(didRequest: .showPageMenu(at: place))
+        }
+    }
+
+    /// The touch stays on the screen, but nothing more comes of it.
+    private func spend(_ touch: UITouch) {
+        cancelStroke()
+        guard touch.type == .pencil else { return }
+        spentPencil = touch
+        pencilLanded()
     }
 
     private func beginInk(_ style: InkStyle, at touch: UITouch) {
@@ -297,6 +417,8 @@ public final class InputCoordinator: NSObject {
             unsentTrace = nil
             if tap.isTap(at: touch.timestamp), touch.type != .pencil || pencilTaps {
                 delegate?.inkInput(didTapAt: transform.toPage(tap.start))
+            } else if pencilTaps, tap.isHold(at: touch.timestamp) {
+                delegate?.inkInput(didRequest: .showPageMenu(at: transform.toPage(tap.start)))
             } else {
                 delegate?.inkInput(didTrace: all, phase: .began)
                 delegate?.inkInput(didTrace: [], phase: .ended)
@@ -351,8 +473,8 @@ public final class InputCoordinator: NSObject {
 
     private func releaseTouch() {
         if isPencilDown {
-            lastPencilLift = ProcessInfo.processInfo.systemUptime
-            viewport?.pencilDidLift(cooldown: Self.palmCooldown)
+            pencilLifted()
+            companion?.pencilElsewhere(isDown: false)
         }
         activeTouch = nil
         ink = nil
@@ -362,6 +484,8 @@ public final class InputCoordinator: NSObject {
         heldShape = nil
         holdWatch?.cancel()
         holdWatch = nil
+        restWatch?.cancel()
+        restWatch = nil
         eraserTail = nil
         unsentTrace = nil
     }
@@ -446,7 +570,9 @@ public final class InputCoordinator: NSObject {
     @objc private func ghostOverlayTapped() { delegate?.inkInput(didRequest: .toggleGhostOverlay) }
 
     @objc private func fingerTapped(_ recognizer: UITapGestureRecognizer) {
-        delegate?.inkInput(didTapAt: transform.toPage(recognizer.location(in: captureView)))
+        let place = glidingTap ?? transform.toPage(recognizer.location(in: captureView))
+        glidingTap = nil
+        delegate?.inkInput(didTapAt: place)
     }
 
     @objc private func fingerDoubleTapped(_ recognizer: UITapGestureRecognizer) {
@@ -482,15 +608,20 @@ extension InputCoordinator: UIGestureRecognizerDelegate {
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldReceive touch: UITouch) -> Bool {
         guard !isRejectingFingers else { return false }
-        // Touching a page in motion only stops it.
+        if gestureRecognizer !== singleTap, PalmRules.isPalm(radius: touch.majorRadius) { return false }
+        // Touching a page in motion only stops it. One that is merely coming to rest takes taps already.
         let isPlainTap = gestureRecognizer === singleTap || gestureRecognizer === doubleTap
             || gestureRecognizer === fingerHold
-        return !(isPlainTap && viewport?.isMoving == true)
+        if isPlainTap, viewport?.isScrolling == true { return false }
+        if gestureRecognizer === singleTap {
+            glidingTap = viewport?.isMoving == true ? transform.toPage(touch.location(in: captureView)) : nil
+        }
+        return true
     }
 
-    /// Checked again because the pencil may have landed after the fingers did.
+    /// Checked again because the pencil may have landed, or a hand spread out, after the fingers did.
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        !isRejectingFingers && viewport?.isGesturing != true
+        !isRejectingFingers && viewport?.isGesturing != true && (palm == nil || gestureRecognizer === singleTap)
     }
 }
 

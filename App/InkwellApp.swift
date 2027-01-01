@@ -3,6 +3,10 @@ import UI
 
 @main
 struct InkwellApp: App {
+    init() {
+        CrashReports.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(version: Self.version)

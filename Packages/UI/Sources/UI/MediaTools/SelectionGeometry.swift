@@ -270,4 +270,50 @@ enum Snapping {
         }
         return (offset, guides)
     }
+
+    /// The drag of a corner or side, changed so that what is dragged meets the edges and centres of others.
+    /// A turned selection is left alone.
+    static func resize(_ frame: SelectionFrame, _ handle: SelectionHandle, by delta: CGVector, minimum: CGFloat,
+                       with others: [CGRect], page: CGSize, reach: CGFloat) -> (delta: CGVector, guides: [SnapGuide]) {
+        guard let unit = handle.unit, abs(frame.rotation) < 0.001 else { return (delta, []) }
+        let rect = frame.rect, sheet = CGRect(origin: .zero, size: page)
+        func edges(by delta: CGVector) -> CGRect { rect.applying(frame.resizing(handle, by: delta, minimum: minimum)) }
+        let dragged = edges(by: delta)
+        let edgeX = unit.x == 0 ? dragged.minX : dragged.maxX, edgeY = unit.y == 0 ? dragged.minY : dragged.maxY
+
+        var best: (gap: CGFloat, at: CGFloat, isX: Bool, with: CGRect)?
+        func consider(_ target: CGFloat, _ own: CGFloat, isX: Bool, _ other: CGRect) {
+            let gap = target - own
+            if abs(gap) <= reach, abs(gap) < abs(best?.gap ?? .infinity) { best = (gap, target, isX, other) }
+        }
+        if unit.x != 0.5 {
+            consider(sheet.midX, edgeX, isX: true, sheet)
+            for other in others { for x in [other.minX, other.midX, other.maxX] { consider(x, edgeX, isX: true, other) } }
+        }
+        if unit.y != 0.5 {
+            consider(sheet.midY, edgeY, isX: false, sheet)
+            for other in others { for y in [other.minY, other.midY, other.maxY] { consider(y, edgeY, isX: false, other) } }
+        }
+        guard let nearest = best else { return (delta, []) }
+
+        // How far the handle itself has to go for that. A corner keeps the proportions.
+        let start = nearest.isX ? rect.minX + unit.x * rect.width : rect.minY + unit.y * rect.height
+        let way = nearest.at - start
+        var caught = CGVector(dx: nearest.isX ? way : 0, dy: nearest.isX ? 0 : way)
+        if SelectionHandle.corners.contains(handle) {
+            guard rect.width > 0.01, rect.height > 0.01 else { return (delta, []) }
+            let reachX = (unit.x * 2 - 1) * rect.width, reachY = (unit.y * 2 - 1) * rect.height
+            let growth = nearest.isX ? way / reachX : way / reachY
+            caught = CGVector(dx: growth * reachX, dy: growth * reachY)
+        }
+        let result = edges(by: caught)
+        // It may not get there, because nothing gets smaller than the minimum.
+        let resultX = unit.x == 0 ? result.minX : result.maxX, resultY = unit.y == 0 ? result.minY : result.maxY
+        guard abs((nearest.isX ? resultX : resultY) - nearest.at) < 0.01 else { return (delta, []) }
+        let span = result.union(nearest.with)
+        let guide = nearest.isX
+            ? SnapGuide(from: CGPoint(x: nearest.at, y: span.minY), to: CGPoint(x: nearest.at, y: span.maxY))
+            : SnapGuide(from: CGPoint(x: span.minX, y: nearest.at), to: CGPoint(x: span.maxX, y: nearest.at))
+        return (caught, [guide])
+    }
 }

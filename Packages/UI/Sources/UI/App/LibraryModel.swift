@@ -1,5 +1,6 @@
 import CoreContracts
 import CoreGraphics
+import DocumentStore
 import Foundation
 import LocalAuthentication
 import Observation
@@ -28,6 +29,10 @@ final class LibraryModel {
     /// How many saves were asked for.
     @ObservationIgnored private var changes = 0
     @ObservationIgnored private var lateFlush: Task<Void, Never>?
+    /// Asks for Touch ID, Face ID or the passcode, with a reason. Tests answer by themselves.
+    @ObservationIgnored var asker: @Sendable (String) async -> Bool = { await LibraryModel.authenticate(reason: $0) }
+    /// What the next new window is to open.
+    @ObservationIgnored var waiting: NotebookID?
 
     init(store: any LibraryStoring) { self.store = store }
 
@@ -236,26 +241,45 @@ final class LibraryModel {
         }
     }
 
+    /// Returns once everything asked for so far is on disk or was reported.
+    func saved() async { await saving?.value }
+
     // MARK: Open notebooks
 
     /// Nil when it cannot be opened, which is reported.
     func document(for id: NotebookID) async -> EditorDocument? {
-        if let open = documents[id] { return open }
+        if let open = documents[id] {
+            guard let owner = owners[id], owner.window == nil else { return open }
+            // Its window was closed without a word. What was typed last and the undo steps never reached the
+            // document, but the session knows every change.
+            owners[id] = nil
+            return keep(open.session, of: id, title: notebook(id)?.title ?? open.title)
+        }
         await saving?.value
         guard let info = notebook(id) else { return nil }
         do {
             let session = try await store.open(id)
+            if let store = store as? NotebookStore, await store.takeRebuilt(id) {
+                problem = """
+                    The list of pages of \u{201C}\(info.title)\u{201D} was damaged, so it was made anew. The pages are \
+                    here, but their order may be different, deleted pages may be back, and bookmarks and titles are gone.
+                    """
+            }
             // Someone else may have opened it while this waited.
             if let open = documents[id] { return open }
-            let document = EditorDocument(id: id, title: info.title, session: session)
-            document.didRename = { [weak self] title in self?.change(id) { $0.title = title } }
-            document.didChange = { [weak self] in self?.noteChange(in: id) }
-            documents[id] = document
-            return document
+            return keep(session, of: id, title: info.title)
         } catch {
             problem = "\u{201C}\(info.title)\u{201D} could not be opened. \(error.localizedDescription)"
             return nil
         }
+    }
+
+    private func keep(_ session: any NotebookSession, of id: NotebookID, title: String) -> EditorDocument {
+        let document = EditorDocument(id: id, title: title, session: session)
+        document.didRename = { [weak self] title in self?.change(id) { $0.title = title } }
+        document.didChange = { [weak self] in self?.noteChange(in: id) }
+        documents[id] = document
+        return document
     }
 
     /// A notebook is open in one window at a time. The window that had it closes its tab.
@@ -266,6 +290,7 @@ final class LibraryModel {
         former?.close()
         owners[id] = owner
         documents[id] = document
+        if let old = former?.window, old !== window { old.wasTaken(document.title) }
     }
 
     func release(_ id: NotebookID) { owners[id] = nil }
@@ -313,7 +338,11 @@ final class LibraryModel {
             }
         }
         // What is not on disk stays in memory for the next try.
-        for id in Array(documents.keys) where owners[id] == nil && !unsaved.contains(id) { documents[id] = nil }
+        // A window that was closed never said that it let go.
+        for id in Array(documents.keys) where owners[id]?.window == nil && !unsaved.contains(id) {
+            documents[id] = nil
+            owners[id] = nil
+        }
     }
 
     // MARK: Lock
@@ -321,15 +350,27 @@ final class LibraryModel {
     /// True at once for a notebook that is not locked. The reason is shown with the question.
     func unlock(_ id: NotebookID, reason: String? = nil) async -> Bool {
         guard let info = notebook(id), info.isLocked else { return true }
-        return await Self.authenticate(reason: reason ?? "Open \u{201C}\(info.title)\u{201D}")
+        Self.lockProblem = nil
+        if await asker(reason ?? "Open \u{201C}\(info.title)\u{201D}") { return true }
+        // Whoever cancels knows why it stays shut.
+        if let lockProblem = Self.lockProblem {
+            problem = "\u{201C}\(info.title)\u{201D} could not be unlocked. \(lockProblem)"
+        }
+        return false
     }
+
+    /// Why the iPad could not even ask.
+    private static var lockProblem: String?
 
     /// Touch ID, Face ID or the passcode of the iPad. Without a passcode there is nothing to ask for.
     nonisolated static func authenticate(reason: String) async -> Bool {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            return error?.code == LAError.passcodeNotSet.rawValue
+            if error?.code == LAError.passcodeNotSet.rawValue { return true }
+            let reason = error.map { "\($0.localizedDescription) (\($0.code))" } ?? "Please try again."
+            await MainActor.run { lockProblem = reason }
+            return false
         }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }

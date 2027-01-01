@@ -70,7 +70,12 @@ final class SelectionView: UIView {
     private var box: SelectionFrame?
     private var quad: SelectionQuad?
     private var connector: PageItem?
-    private var drag: Drag?
+    private var drag: Drag? {
+        didSet {
+            let isPencil = drag?.touch.type == .pencil
+            if isPencil != (oldValue?.touch.type == .pencil) { model.input.overlayPencil(isDown: isPencil) }
+        }
+    }
     private var pinch: Pinch?
     private var guides: [SnapGuide] = []
     /// What a dragged item can line up with. Collected once per drag.
@@ -268,6 +273,12 @@ final class SelectionView: UIView {
 
     // MARK: Touches
 
+    /// Without a window the end of a drag never comes, and the canvas would wait for it.
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { reset() }
+    }
+
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         selection != nil && quad?.hit(point) != nil
     }
@@ -280,6 +291,8 @@ final class SelectionView: UIView {
             begin(pencil)
             return
         }
+        // A finger beside the pencil, or just after it, is a resting hand.
+        guard !model.input.isRejectingFingers else { return }
         // Both fingers may land together.
         var waiting = Array(touches)
         if drag == nil, !waiting.isEmpty { begin(waiting.removeFirst()) }
@@ -295,7 +308,7 @@ final class SelectionView: UIView {
         drag = Drag(touch: touch, handle: handle, start: place)
         caught = []
         targets = []
-        guard handle == .body, let selection, let page, !selection.items.isEmpty else { return }
+        guard handle == .body || handle.unit != nil, let selection, let page, !selection.items.isEmpty else { return }
         let own = Set(selection.items)
         targets = page.items.filter { !own.contains($0.id) && !$0.isConnector }.map(\.bounds)
     }
@@ -374,9 +387,7 @@ final class SelectionView: UIView {
             moveEnd(drag.handle, by: delta, at: place)
         case .body:
             let shift = aligned(delta)
-            // Only the coordinate that lines up counts. The length of a guide changes all the time.
-            catches(guides.map { $0.from.x == $0.to.x ? CGPoint(x: $0.from.x, y: 0) : CGPoint(x: 0, y: $0.from.y) },
-                    at: place)
+            catchGuides(at: place)
             model.transformSelection(CGAffineTransform(translationX: shift.dx, y: shift.dy))
         case .rotate:
             let turn = box.rotating(from: start, to: now)
@@ -384,8 +395,22 @@ final class SelectionView: UIView {
             catches(turn.isSnapped ? [CGPoint(x: degrees, y: 0)] : [], at: place)
             model.transformSelection(turn.transform)
         case .topLeft, .topRight, .bottomRight, .bottomLeft, .top, .right, .bottom, .left:
-            model.transformSelection(box.resizing(drag.handle, by: delta, minimum: Self.minimumSide))
+            var pull = delta
+            guides = []
+            if let page, selection?.items.isEmpty == false {
+                let snap = Snapping.resize(box, drag.handle, by: delta, minimum: Self.minimumSide, with: targets,
+                                           page: page.size, reach: Self.snapReach / camera.zoom)
+                pull = snap.delta
+                guides = snap.guides
+            }
+            catchGuides(at: place)
+            model.transformSelection(box.resizing(drag.handle, by: pull, minimum: Self.minimumSide))
         }
+    }
+
+    /// Only the coordinate that lines up counts. The length of a guide changes all the time.
+    private func catchGuides(at place: CGPoint) {
+        catches(guides.map { $0.from.x == $0.to.x ? CGPoint(x: $0.from.x, y: 0) : CGPoint(x: 0, y: $0.from.y) }, at: place)
     }
 
     /// Handwriting moves freely. Items line up with the page centre and each other.

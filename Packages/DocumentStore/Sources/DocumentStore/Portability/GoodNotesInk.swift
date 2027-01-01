@@ -5,7 +5,7 @@ import simd
 
 /// Turns the ink of a GoodNotes file into strokes.
 ///
-/// The geometry of a stroke is a small table that names its own layout, packed with LZ4. Only the four known
+/// The geometry of a stroke is a small table that names its own layout, packed with LZ4. Only the known
 /// layouts are read, and only when all counts agree. Anything else is reported instead of guessed.
 enum GoodNotesInk {
     struct Unreadable: Error {}
@@ -47,8 +47,20 @@ enum GoodNotesInk {
     static func strokes(_ payload: ProtoMessage) throws -> [Stroke] {
         guard let packed = payload.bytes(2) else { throw Unreadable() }
         let table = try Self.table(try unpack(packed))
-        let color = Self.color(payload.message(4))
+        let (tool, color) = try look(of: payload)
+        // A stroke that was moved keeps its old points and says how far it went.
+        let shift = Self.shift(of: payload)
+        return try table.lines.map { try stroke($0, table: table, shift: shift, tool: tool, color: color) }
+    }
 
+    static func shift(of payload: ProtoMessage) -> SIMD2<Float> {
+        let moved = payload.message(6)
+        return SIMD2(moved?.float(1) ?? 0, moved?.float(2) ?? 0)
+    }
+
+    /// The pen of a stroke and the colour to give it.
+    static func look(of payload: ProtoMessage) throws -> (tool: InkTool, color: InkColor) {
+        let color = Self.color(payload.message(4))
         let pen = payload.number(3) ?? 0
         let tool: InkTool
         if payload.bytes(20)?.isEmpty == false {
@@ -65,12 +77,7 @@ enum GoodNotesInk {
             }
         }
 
-        // A stroke that was moved keeps its old points and says how far it went.
-        let moved = payload.message(6)
-        let shift = SIMD2<Float>(moved?.float(1) ?? 0, moved?.float(2) ?? 0)
-        return try table.lines.map { line in
-            try stroke(line, table: table, shift: shift, tool: tool, color: tool == .highlighter ? color.onWhite : color)
-        }
+        return (tool, tool == .highlighter ? color.onWhite : color)
     }
 
     /// Missing channels are 0, because the format leaves out zeros. Missing opacity means opaque.
@@ -149,12 +156,29 @@ enum GoodNotesInk {
         if isBrush || layout.hasPrefix("vA(v)A(u)A(u)A(v)A(v)") {
             if isBrush { _ = try float(&cursor) }
             let kinds = try numbers(&cursor)
-            let moves = try floats(&cursor, each: 3, isFlat: true).map { Knot(position: SIMD2($0[0], $0[1]), halfWidth: $0[2]) }
-            let curves = try floats(&cursor, each: 6, isFlat: true).map {
-                Curve(control: Knot(position: SIMD2($0[0], $0[1]), halfWidth: $0[2]),
-                      end: Knot(position: SIMD2($0[3], $0[4]), halfWidth: $0[5]))
+            var starts = try floats(&cursor, each: 1, isFlat: true).map { $0[0] }[...]
+            var ends = try floats(&cursor, each: 1, isFlat: true).map { $0[0] }[...]
+            func take(_ count: Int, from list: inout ArraySlice<Float>) throws -> [Float] {
+                guard list.count >= count else { throw Unreadable() }
+                defer { list = list.dropFirst(count) }
+                return Array(list.prefix(count))
             }
-            return Table(hasWidths: true, lines: try lines(kinds, moves, curves))
+            var moves: [Knot] = [], curves: [Curve] = []
+            for kind in kinds {
+                switch kind {
+                // 4 and 5 are 0 and 1 with the tilt of the pen behind the rest. Tape always uses them.
+                case 0, 4:
+                    let v = try take(kind == 4 ? 4 : 3, from: &starts)
+                    moves.append(Knot(position: SIMD2(v[0], v[1]), halfWidth: v[2]))
+                case 1, 5:
+                    let v = try take(kind == 5 ? 9 : 6, from: &ends)
+                    curves.append(Curve(control: Knot(position: SIMD2(v[0], v[1]), halfWidth: v[2]),
+                                        end: Knot(position: SIMD2(v[3], v[4]), halfWidth: v[5])))
+                default: throw Unreadable()
+                }
+            }
+            guard starts.isEmpty, ends.isEmpty else { throw Unreadable() }
+            return Table(hasWidths: true, lines: try lines(kinds.map { $0 & 1 }, moves, curves))
         }
         throw Unreadable()
     }

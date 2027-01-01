@@ -86,8 +86,9 @@ struct LibraryTrash: View {
                     Text("Things stay here until you empty the trash.")
                         .foregroundStyle(ChromeColor.quiet)
                         .padding(.bottom, 8)
-                    ForEach(entries) { entry in
-                        row(entry)
+                    let owner = state
+                    ForEach(entries) { @Sendable entry in
+                        TrashRow(entry: entry, state: owner)
                         Divider()
                     }
                 }
@@ -97,8 +98,18 @@ struct LibraryTrash: View {
             }
         }
     }
+}
 
-    private func row(_ entry: LibraryEntry) -> some View {
+private struct TrashRow: View {
+    let entry: LibraryEntry
+    let state: LibraryState
+
+    nonisolated init(entry: LibraryEntry, state: LibraryState) {
+        self.entry = entry
+        self.state = state
+    }
+
+    var body: some View {
         HStack(spacing: 4) {
             HStack(spacing: 14) {
                 LibraryEntryPicture(entry: entry, library: state.library).frame(width: 44, height: 58)

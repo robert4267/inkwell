@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Measures how much of the bottom of its area the keyboard or the home indicator covers.
 /// Works in window coordinates, so it is right in Split View, Slide Over and Stage Manager.
+/// Belongs behind something that stays in place: in a view that slides in, it would measure the way still to go.
 struct BottomClearance: UIViewRepresentable {
     let onChange: @MainActor (CGFloat) -> Void
 

@@ -353,6 +353,35 @@ public enum TextLayout {
         return result
     }
 
+    /// Start of the paragraph whose checkbox is at `point`, in page space. `reach` makes it easier
+    /// to hit on its free side.
+    public static func checkbox(at point: CGPoint, of item: PageItem, reach: CGFloat) -> Int? {
+        guard let placement = Self.placement(for: item, onDarkPaper: false) else { return nil }
+        let place = point.applying(item.rotationTransform.inverted())
+        guard placement.frame.insetBy(dx: -reach, dy: 0).contains(place) else { return nil }
+        let style = placement.style, string = placement.attributedText, text = string.string as NSString
+        let width = max(1, placement.frame.width - style.padding * 2), lineHeight = Self.lineHeight(for: style)
+        let lines = Self.lines(of: string, width: width)
+        let row = Int(((place.y - placement.textFrame.minY - style.padding) / lineHeight).rounded(.down))
+        guard lines.indices.contains(row), lines[row].length > 0 else { return nil }
+        let range = lines[row]
+        guard text.paragraphRange(for: NSRange(location: range.location, length: 0)).location == range.location,
+              let marker = ListMarker(startOf: text.substring(with: NSRange(location: range.location, length: min(range.length, 6)))),
+              case .box = marker else { return nil }
+        func length(_ part: NSRange) -> CGFloat {
+            let line = CTLineCreateWithAttributedString(string.attributedSubstring(from: part) as CFAttributedString)
+            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+        }
+        let flush: CGFloat = switch style.alignment {
+        case .leading: 0
+        case .center: 0.5
+        case .trailing: 1
+        }
+        let left = placement.frame.minX + style.padding + (width - length(range)) * flush
+        let box = length(NSRange(location: range.location, length: min(marker.length, range.length)))
+        return place.x >= left - reach && place.x <= left + box + 2 ? range.location : nil
+    }
+
     /// Draws into a context with y pointing down. `visible` is in the same space as the frame.
     /// `color` replaces all colours of the text.
     static func draw(_ placement: TextPlacement, color: InkColor? = nil, offset: CGVector = .zero,

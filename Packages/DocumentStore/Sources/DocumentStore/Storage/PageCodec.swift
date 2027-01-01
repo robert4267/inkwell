@@ -421,7 +421,8 @@ extension Paper {
         guard let asset = template.asset else { return self }
         return Paper(color: color,
                      template: PaperTemplate(kind: template.kind, background: template.background,
-                                             lineColor: template.lineColor, asset: change(asset)),
+                                             lineColor: template.lineColor, asset: change(asset),
+                                             assetPage: template.assetPage),
                      quarterTurns: quarterTurns)
     }
 

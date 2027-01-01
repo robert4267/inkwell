@@ -41,10 +41,34 @@ struct StickerCollection: Identifiable, Equatable, Codable, Sendable {
     var name: String
     var stickers: [Sticker]
 
-    init(name: String, stickers: [Sticker] = []) {
-        id = UUID()
+    init(id: UUID = UUID(), name: String, stickers: [Sticker] = []) {
+        self.id = id
         self.name = name
         self.stickers = stickers
+    }
+}
+
+/// Reads the file of the user's stickers. One that cannot be read does not take the others along.
+enum StickerFile {
+    private struct Entry: Decodable {
+        let sticker: Sticker?
+        init(from decoder: any Decoder) throws { sticker = try? Sticker(from: decoder) }
+    }
+
+    private struct SavedCollection: Decodable {
+        let id: UUID
+        let name: String
+        let stickers: [Entry]
+    }
+
+    /// Nil when it is no list of collections at all.
+    static func read(_ data: Data) -> (collections: [StickerCollection], lost: Int)? {
+        guard let saved = try? JSONDecoder().decode([SavedCollection].self, from: data) else { return nil }
+        let collections = saved.map {
+            StickerCollection(id: $0.id, name: $0.name, stickers: $0.stickers.compactMap(\.sticker))
+        }
+        let kept = collections.reduce(0) { $0 + $1.stickers.count }
+        return (collections, saved.reduce(0) { $0 + $1.stickers.count } - kept)
     }
 }
 
@@ -58,6 +82,8 @@ final class StickerLibrary {
     private(set) var collections: [StickerCollection]
     /// Set when the last change could not be saved.
     private(set) var saveFailed = false
+    /// What could not be read when the app started, for the user.
+    private(set) var damage: String?
 
     @ObservationIgnored private let file: URL
     /// Saves run one after the other, so an old state never replaces a newer one.
@@ -65,16 +91,28 @@ final class StickerLibrary {
 
     init(file: URL = StickerLibrary.defaultFile) {
         self.file = file
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode([StickerCollection].self, from: data) {
-            collections = saved
+        if let data = try? Data(contentsOf: file), let saved = StickerFile.read(data) {
+            collections = saved.collections
+            if saved.lost > 0 {
+                damage = saved.lost == 1 ? "One sticker could not be read." : "\(saved.lost) stickers could not be read."
+                // The next save leaves them out, so the file as it was is kept beside it.
+                try? FileManager.default.copyItem(at: file, to: StickerLibrary.asideName(for: file))
+                save()
+            }
         } else {
+            var wasUnreadable = false
             // A file that cannot be read is put aside, so that the next change does not replace it.
             if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
-                try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("damaged-\(UUID().uuidString)"))
+                try? FileManager.default.moveItem(at: file, to: StickerLibrary.asideName(for: file))
+                wasUnreadable = true
             }
             collections = StarterStickers.collections
+            if wasUnreadable { damage = "Your stickers could not be read. These are the ones to begin with." }
         }
+    }
+
+    private static func asideName(for file: URL) -> URL {
+        file.appendingPathExtension("damaged-\(UUID().uuidString)")
     }
 
     nonisolated static var defaultFile: URL {
@@ -99,7 +137,7 @@ final class StickerLibrary {
 
     /// Adds what a backup holds. Nothing is replaced.
     func merge(_ data: Data) {
-        guard let saved = try? JSONDecoder().decode([StickerCollection].self, from: data) else { return }
+        guard let saved = StickerFile.read(data)?.collections else { return }
         let old = collections, starters = StarterStickers.collections
         for new in saved {
             if let i = collections.firstIndex(where: { $0.id == new.id }) {

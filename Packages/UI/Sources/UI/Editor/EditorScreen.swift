@@ -21,7 +21,7 @@ struct EditorScreen: View {
                 // The first two cancel out for the middle of the canvas, so the page stays put when the inset changes.
                 .offset(x: -canvasInset / 2)
                 .padding(.leading, canvasInset)
-                .transaction(value: canvasInset) { $0.animation = nil }
+                .transaction(value: canvasInset) { @Sendable in $0.animation = nil }
                 .offset(x: isPageAside ? FloatingLayout.panelWidth / 2 : 0)
                 .overlay {
                     ZoomWindowLayer(model: model, available: size.height, height: $zoomWindowHeight)
@@ -29,7 +29,7 @@ struct EditorScreen: View {
                 }
                 .overlay { PageNumberPill(model: model, covered: bottomInset).padding(.leading, canvasInset) }
                 .overlay { FloatingChrome(model: model) }
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .onGeometryChange(for: CGSize.self) { @Sendable in $0.size } action: { size = $0 }
                 .ignoresSafeArea(edges: .bottom)
         }
         .background(.background)
@@ -77,7 +77,7 @@ struct EditorScreen: View {
             .overlay { ZoomFrameLayer(model: model) }
             .overlay { DamagedPageNote(model: model) }
             #if DEBUG
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TapPlace.shared.canvas = $0 }
+            .onGeometryChange(for: CGRect.self) { @Sendable in $0.frame(in: .global) } action: { TapPlace.shared.canvas = $0 }
             #endif
             .clipped()
     }
@@ -117,14 +117,17 @@ private struct ZoomWindowLayer: View {
     let model: EditorModel
     let available: CGFloat
     @Binding var height: CGFloat
+    @State private var clearance: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
             // Keeps the layer as large as the canvas, so the panel leaves from where it was.
-            Color.clear.allowsHitTesting(false)
+            Color.clear
+                .background { BottomClearance { clearance = $0 } }
+                .allowsHitTesting(false)
             if model.showsZoomWindow {
-                ZoomWindowPanel(model: model, available: available)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                ZoomWindowPanel(model: model, available: available, clearance: clearance)
+                    .onGeometryChange(for: CGFloat.self) { @Sendable in $0.size.height } action: { height = $0 }
                     .slides(from: .bottom)
             }
         }

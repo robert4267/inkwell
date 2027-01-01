@@ -16,7 +16,7 @@ struct TapDetector: Sendable {
     static let maximumDuration: TimeInterval = 0.35
 
     let start: CGPoint
-    private let startTime: TimeInterval
+    let startTime: TimeInterval
     private(set) var hasMoved = false
 
     init(at start: CGPoint = .zero, time: TimeInterval = 0) {
@@ -31,6 +31,17 @@ struct TapDetector: Sendable {
     func isTap(at time: TimeInterval) -> Bool {
         !hasMoved && time - startTime <= Self.maximumDuration
     }
+
+    /// As long as a finger has to rest for the menu.
+    func isHold(at time: TimeInterval) -> Bool { !hasMoved && time - startTime >= 0.5 }
+}
+
+/// Tells a resting hand from a finger.
+enum PalmRules {
+    /// View points. A flat thumb stays well below it.
+    static let largestFinger: CGFloat = 60
+
+    static func isPalm(radius: CGFloat) -> Bool { radius > largestFinger }
 }
 
 /// Notices a pencil resting at the end of a stroke. Works in view points.

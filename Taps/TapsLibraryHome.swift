@@ -131,8 +131,80 @@ final class TapsLibraryHome: TapCase {
         XCTAssertFalse(button("Settings").exists, "the sidebar stays hidden")
         tap(sidebarButton)
         see(button("Settings"), "the sidebar comes back")
+        // The button moves along with the sidebar, so a quick second tap may miss it. Nothing may get stuck.
         app.buttons[sidebarButton].firstMatch.doubleTap()
-        see(button("Settings"), "two quick taps end where they began")
+        sleep(1)
+        let wasOpen = button("Settings").exists
+        tap(sidebarButton)
+        if wasOpen { gone(button("Settings"), "the sidebar still hides") } else { see(button("Settings"), "the sidebar still comes back") }
+    }
+
+    func testSidebarInsideAFolder() {
+        startLibrary()
+        pick("University")
+        title("University")
+        XCTAssertTrue(button("Settings").exists)
+        tap(sidebarButton)
+        gone(button("Settings"), "the sidebar hides inside a folder")
+        tap(sidebarButton)
+        see(button("Settings"), "and comes back")
+        tap("Back")
+        title("Documents")
+    }
+
+    /// What moves into the place of something that has gone takes the taps there.
+    func testTapWhereSomethingWasRemoved() {
+        startLibrary()
+        tap("Menu for Personal")
+        press("Move to trash")
+        gone(item("Personal"), "the folder is in the trash")
+        sleep(1)
+        pick("University")
+        title("University")
+        shoot("opened-after-removing")
+    }
+
+    func testFilter() {
+        startLibrary()
+        func show(_ name: String, from label: String) {
+            tap(label)
+            press(name)
+        }
+        show("Folders", from: "Sort by Last edited")
+        gone(item("Journal"), "notebooks are left out")
+        XCTAssertTrue(item("University").exists)
+        shoot("only-folders")
+        show("Locked", from: "Sort by Last edited, showing Folders")
+        see(item("Journal"), "the locked notebook is there")
+        XCTAssertFalse(item("Sketchbook").exists)
+        // Not opened, because the iPad asks for its passcode then.
+        shoot("only-locked")
+        show("Everything", from: "Sort by Last edited, showing Locked")
+        see(item("University"), "everything is back")
+        show("Notebooks", from: "Sort by Last edited")
+        gone(item("University"), "folders are left out")
+        pick("Weekly plan")
+        waitForEditor()
+        tap("Library")
+        press("Trash")
+        press("Documents")
+        see(item("University"), "another tab ends the filter")
+        pick("Personal")
+        show("Locked", from: "Sort by Last edited")
+        see(button("Show everything"), "an empty answer has a way out")
+        press("Show everything")
+        see(item("Recipes"), "the folder is not empty")
+    }
+
+    func testShareFromTheMenu() {
+        startLibrary()
+        openMenu("Sketchbook")
+        press("Share")
+        see(button("Share PDF"), "the choice between PDF and pictures opens")
+        shoot("share")
+        app.navigationBars["Share"].buttons["Cancel"].tap()
+        gone(button("Share PDF"), "cancel closes it")
+        XCTAssertFalse(probe.exists, "the notebook itself stays closed")
     }
 
     // MARK: Items

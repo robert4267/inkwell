@@ -42,7 +42,7 @@ enum ToolAction: Equatable, Sendable {
     /// Replaces a quick thickness and uses it.
     case editPenWidth(slot: Int, Float)
     case setPenColor(InkColor)
-    /// Adds a colour to the quick row when it is new, and uses it.
+    /// Uses a colour, and adds it to the quick row when it is new and the row has room.
     case addPenColor(InkColor)
     /// Changes a colour of the quick row and uses it.
     case replacePenColor(slot: Int, InkColor)
@@ -63,7 +63,7 @@ enum ToolAction: Equatable, Sendable {
 
 /// Everything about the tools in one value. All changes go through `reduce`.
 struct ToolState: Equatable, Sendable {
-    static let maxQuickColors = 8
+    static let maxQuickColors = 12
 
     private(set) var kind = ToolKind.pen
     private(set) var previousKind = ToolKind.pen
@@ -89,6 +89,7 @@ struct ToolState: Equatable, Sendable {
     /// The preset in hand.
     var preset: PenPreset { pens[pen] ?? PenPreset(pen, widths: [1, 2, 3], colors: [.black]) }
     var penStyle: InkStyle { preset.style }
+    var isColorRowFull: Bool { preset.colors.count >= ToolState.maxQuickColors }
 
     /// What the input layer needs to know.
     var active: ActiveTool {
@@ -133,10 +134,7 @@ struct ToolState: Equatable, Sendable {
             changePen(pen) {
                 // Two that look the same count as one.
                 let known = $0.colors.first { $0.hex == color.hex }
-                if known == nil {
-                    if $0.colors.count >= ToolState.maxQuickColors { $0.colors.removeLast() }
-                    $0.colors.append(color)
-                }
+                if known == nil, $0.colors.count < ToolState.maxQuickColors { $0.colors.append(color) }
                 $0.style = $0.style.with(color: known ?? color)
             }
         case .replacePenColor(let slot, let color):
@@ -161,7 +159,10 @@ struct ToolState: Equatable, Sendable {
         case .toggleEraser: switchTo(kind == .eraser ? previousKind : .eraser)
         case .finishedErasing: if kind == .eraser, eraser.autoDeselect { switchTo(previousKind) }
         case .setLasso(let settings): lasso = settings
-        case .setText(let style): text = style
+        case .setText(let style):
+            text = style
+            // The spacing of printed lines belongs to the text on them, not to new boxes.
+            text.lineHeight = nil
         case .setShape(let settings): shape = settings
         case .setNoteColor(let color): noteColor = color
         case .setLaser(let settings): laser = settings
@@ -229,6 +230,7 @@ extension ToolState: Codable {
         read(.eraser, &eraser)
         read(.lasso, &lasso)
         read(.text, &text)
+        text.lineHeight = nil
         read(.shape, &shape)
         read(.noteColor, &noteColor)
         read(.laser, &laser)

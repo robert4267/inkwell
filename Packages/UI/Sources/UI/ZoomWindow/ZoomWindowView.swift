@@ -69,6 +69,8 @@ final class ZoomWindowView: UIView {
         input.attach(to: ink)
         input.recognizer = model.recognizer
         input.delegate = self
+        input.companion = model.input
+        model.input.companion = input
         model.add(renderer: renderer, view: ink)
         model.zoomWindow.connect(self)
     }
@@ -79,6 +81,9 @@ final class ZoomWindowView: UIView {
     func close() {
         finishGlide()
         input.delegate = nil
+        input.companion = nil
+        // Another window may have taken its place already.
+        if model.input.companion === input { model.input.companion = nil }
         if let writing {
             model.mailbox.clear(writing)
             model.inkInputDidCancel(writing)
